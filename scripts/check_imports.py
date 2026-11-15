@@ -83,6 +83,7 @@ MODULES = [
     "src.processing.stock_analytics",
     "src.services.woocommerce.stock_service",
     "src.components.dashboard.outlet_stock_view",
+    "src.components.ui.visualization_theme",
 ]
 
 
