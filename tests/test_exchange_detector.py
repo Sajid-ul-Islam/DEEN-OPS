@@ -63,7 +63,7 @@ def test_detect_exchange_sche_and_sip_keys():
     det_via = detect_order_exchange({"Created via": "sip_exchange"})
     assert det_via.is_exchange is True
 
-    # DataFrame mask detection
+    # DataFrame mask detection (including nullable pd.NA and None)
     df = pd.DataFrame(
         [
             {"Order ID": "101", "Order Status": "completed"},  # Regular checkout
@@ -75,3 +75,43 @@ def test_detect_exchange_sche_and_sip_keys():
     )
     mask = _detect_exchange_mask(df)
     assert mask.tolist() == [False, True, True, True, True]
+
+    # Explicitly test with pd.NA in exchange columns to prevent regression
+    df_na = pd.DataFrame(
+        [
+            {
+                "Order ID": "201",
+                "Order Status": "completed",
+                "_sip_exchange_code": pd.NA,
+                "sche": pd.NA,
+                "Fee Notes": pd.NA,
+                "Created via": pd.NA,
+                "Delivery Schedule": "Tomorrow",  # 'sche' within 'schedule' must NOT trigger exchange
+            },
+            {
+                "Order ID": "202",
+                "Order Status": "completed",
+                "sche": "1",
+            },
+        ]
+    )
+    mask_na = _detect_exchange_mask(df_na)
+    assert mask_na.tolist() == [False, True]
+
+
+def test_detect_order_exchange_with_na_series():
+    import pandas as pd
+
+    # Test Series with pd.NA and None values
+    row_na = pd.Series(
+        {
+            "Order ID": "101",
+            "Order Status": "completed",
+            "_sip_exchange_of": pd.NA,
+            "_sip_exchange_code": pd.NA,
+            "sche": pd.NA,
+            "schedule": "2026-11-16",
+        }
+    )
+    det = detect_order_exchange(row_na)
+    assert det.is_exchange is False

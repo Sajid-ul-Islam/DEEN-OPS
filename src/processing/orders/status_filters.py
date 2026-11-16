@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import re
 import sys
 
 import pandas as pd
@@ -29,17 +30,49 @@ def _get_bd_today():
     return bd_today()
 
 
+FALSY_META_TOKENS = {
+    "",
+    "nan",
+    "none",
+    "null",
+    "nil",
+    "undefined",
+    "0",
+    "0.0",
+    "false",
+    "no",
+    "[]",
+    "{}",
+    "<na>",
+    "nat",
+}
+
+
+def _is_truthy_meta_series(series: pd.Series) -> pd.Series:
+    """Return boolean mask for truthy, non-empty, non-NA values in a series."""
+    if series is None or series.empty:
+        return pd.Series(False, index=series.index if series is not None else [])
+
+    valid_mask = series.notna()
+    if not valid_mask.any():
+        return pd.Series(False, index=series.index)
+
+    s = series.astype(str).str.lower().str.strip()
+    return valid_mask & (~s.isin(FALSY_META_TOKENS))
+
+
 def _detect_exchange_mask(df: pd.DataFrame) -> pd.Series:
     """Return a boolean Series marking exchange/return orders.
 
     An order is an exchange if:
-    1. 'is_exchange' column is True / 1
+    1. 'is_exchange' column is True / 1 / yes
     2. Order Status contains "exchange"
     3. Fee Notes contains "exchange credit"
     4. Created via is "sip_exchange" or contains "exchange"
-    5. Exchange metadata columns (_sip_exchange_of, _sip_exchange_order, _sip_exchange_code)
-       are populated
+    5. Exchange metadata columns (_sip_exchange_of, _sip_exchange_order, _sip_exchange_code, _sip_replacement_orders)
+       are populated with truthy values
     6. Any column containing "sche" or "exchange" is populated with a truthy value
+    7. Order ID or Consignment Prefix begins with D-, DD-, or EX-
     """
     if df is None or df.empty:
         return pd.Series(False, index=df.index if df is not None else [])
@@ -48,46 +81,51 @@ def _detect_exchange_mask(df: pd.DataFrame) -> pd.Series:
 
     # 1. is_exchange flag
     if "is_exchange" in df.columns:
-        mask |= df["is_exchange"].astype(str).str.lower().isin(["true", "1", "yes"])
+        mask |= df["is_exchange"].notna() & df["is_exchange"].astype(
+            str
+        ).str.lower().str.strip().isin(["true", "1", "yes"])
 
     # 2. Order Status
     for sc in ["Order Status", "Status"]:
         if sc in df.columns:
-            mask |= df[sc].astype(str).str.lower().str.contains("exchange", na=False)
+            mask |= df[sc].notna() & df[sc].astype(str).str.lower().str.contains(
+                "exchange", na=False
+            )
 
     # 3. Fee Notes
     if "Fee Notes" in df.columns:
-        mask |= (
-            df["Fee Notes"]
-            .astype(str)
-            .str.lower()
-            .str.contains("exchange credit", na=False)
-        )
+        mask |= df["Fee Notes"].notna() & df["Fee Notes"].astype(
+            str
+        ).str.lower().str.contains("exchange credit", na=False)
 
     # 4. Created via
     for cv in ["Created via", "created_via"]:
         if cv in df.columns:
             cv_s = df[cv].astype(str).str.lower().str.strip()
-            mask |= cv_s.isin(["sip_exchange", "manual", "no-checkout", "non-checkout"])
-            mask |= cv_s.str.contains("exchange", na=False)
+            mask |= df[cv].notna() & (
+                cv_s.isin(["sip_exchange", "manual", "no-checkout", "non-checkout"])
+                | cv_s.str.contains("exchange", na=False)
+            )
 
-    # 5. Metadata columns: _sip_exchange_of, _sip_exchange_code, _sip_exchange_order
-    for col in ["_sip_exchange_of", "Exchange Of", "_sip_exchange_code"]:
+    # 5. Metadata columns: _sip_exchange_of, Exchange Of, _sip_exchange_code, _sip_exchange_order, _sip_replacement_orders
+    for col in [
+        "_sip_exchange_of",
+        "Exchange Of",
+        "_sip_exchange_code",
+        "_sip_exchange_order",
+        "_sip_replacement_orders",
+    ]:
         if col in df.columns:
-            s = df[col].astype(str).str.lower().str.strip()
-            mask |= ~s.isin(["", "nan", "none", "null", "[]", "0"])
+            mask |= _is_truthy_meta_series(df[col])
 
-    if "_sip_exchange_order" in df.columns:
-        s = df["_sip_exchange_order"].astype(str).str.lower().str.strip()
-        mask |= ~s.isin(["", "nan", "none", "null", "0", "false"])
-
-    # 6. Any other columns containing 'sche' or 'exchange'
+    # 6. Any other columns containing 'sche' (as word/prefix) or 'exchange'
     for col in df.columns:
-        c_lower = str(col).lower()
-        if ("sche" in c_lower or "exchange" in c_lower) and col not in [
+        if col in [
             "_sip_exchange_of",
-            "_sip_exchange_order",
+            "Exchange Of",
             "_sip_exchange_code",
+            "_sip_exchange_order",
+            "_sip_replacement_orders",
             "is_exchange",
             "Order Status",
             "Status",
@@ -95,8 +133,20 @@ def _detect_exchange_mask(df: pd.DataFrame) -> pd.Series:
             "Created via",
             "created_via",
         ]:
-            s = df[col].astype(str).str.lower().str.strip()
-            mask |= ~s.isin(["", "nan", "none", "null", "0", "false", "[]"])
+            continue
+
+        c_lower = str(col).lower()
+        # Word/boundary check for sche to avoid false-matching "schedule", "schema", etc.
+        is_sche = bool(
+            re.search(r"(?:^|[_\s])sche(?:[_\s]|$)", c_lower)
+        ) or c_lower in (
+            "sche",
+            "_sche",
+        )
+        is_ex = "exchange" in c_lower
+
+        if is_sche or is_ex:
+            mask |= _is_truthy_meta_series(df[col])
 
     # 7. Order ID or Consignment Prefix (D-17839, DD-17839, EX-17839)
     for oc in [
@@ -107,10 +157,8 @@ def _detect_exchange_mask(df: pd.DataFrame) -> pd.Series:
         "Consignment ID",
     ]:
         if oc in df.columns:
-            mask |= (
-                df[oc]
-                .astype(str)
-                .str.contains(r"^(?:d|dd|ex)[-_]\d+$", case=False, regex=True)
+            mask |= df[oc].notna() & df[oc].astype(str).str.contains(
+                r"^(?:d|dd|ex)[-_]\d+$", case=False, regex=True
             )
 
     return mask
