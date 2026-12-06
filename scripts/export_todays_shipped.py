@@ -72,7 +72,7 @@ def run_export():
 
     # 2. Orders Summary Sheet
     order_groups = []
-    for oid, group in df.groupby("Order ID", sort=False):
+    for _oid, group in df.groupby("Order ID", sort=False):
         first = group.iloc[0]
         items_summary = "; ".join(
             [

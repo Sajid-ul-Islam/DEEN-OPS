@@ -27,7 +27,7 @@ from src.components.dashboard.timeline_7d_bar import (
 )
 from src.components.ui.widgets import render_reset_confirm
 
-from src.config.constants import bd_now, bd_today
+from src.config.constants import SHIPPED_STATUSES, bd_now, bd_today
 from src.processing.column_detection import find_columns
 from src.processing.completed_analytics import filter_online_orders
 from src.processing.data_processing import (
@@ -82,16 +82,20 @@ def _get_dashboard_source(fallback=None, online_only: bool = True):
         from src.processing.data_processing import safe_coerce_datetime_naive
 
         if "mod_dt_parsed" not in res.columns or res["mod_dt_parsed"].isna().all():
+            mod_series = (
+                safe_coerce_datetime_naive(res["Order Date Modified"])
+                if "Order Date Modified" in res.columns
+                else pd.Series(pd.NaT, index=res.index)
+            )
             comp_col = next(
                 (c for c in ["date_completed", "Date Completed"] if c in res.columns),
                 None,
             )
             if comp_col:
-                res["mod_dt_parsed"] = safe_coerce_datetime_naive(res[comp_col])
+                comp_series = safe_coerce_datetime_naive(res[comp_col])
+                res["mod_dt_parsed"] = mod_series.fillna(comp_series)
             elif "Order Date Modified" in res.columns:
-                res["mod_dt_parsed"] = safe_coerce_datetime_naive(
-                    res["Order Date Modified"]
-                )
+                res["mod_dt_parsed"] = mod_series
         if "dt_parsed" not in res.columns or res["dt_parsed"].isna().all():
             if "Order Date" in res.columns:
                 res["dt_parsed"] = safe_coerce_datetime_naive(res["Order Date"])
@@ -449,7 +453,7 @@ def _render_order_pipeline_summary(df):
         subset = df[mask]
         return int(subset[order_col].nunique()) if order_col else len(subset)
 
-    sales_mask = statuses.isin({"shipped", "completed", "wc-shipped", "wc-completed"})
+    sales_mask = statuses.isin({s.lower() for s in SHIPPED_STATUSES})
     # Exclude exchange orders from sales count - they are replacements, not new sales
     # Detect exchange from status OR from fee notes containing "Exchange credit"
     exchange_status_mask = statuses.str.contains("exchange", na=False)
@@ -692,14 +696,8 @@ def render_live_tab():
 
     selected_view = st.session_state.get("live_dashboard_view", "All Orders")
     nav_mode, order_view_mode = view_state.get(selected_view, view_state["All Orders"])
+    # _get_dashboard_source defaults to online_only=True, so outlet/POS rows are already excluded
     df_live = _get_dashboard_source(fallback=df_live)
-
-    # For shipped views, ensure ONLY online checkout orders are shown (exclude outlet/POS)
-    if selected_view in {"Today Shipped", "Today", "Last Day Shipped", "Last Day"}:
-        if df_live is not None and not df_live.empty:
-            from src.processing.completed_analytics import filter_online_orders
-
-            df_live = filter_online_orders(df_live)
 
     df_live = filter_live_dashboard_view(df_live, selected_view)
 
@@ -716,10 +714,8 @@ def render_live_tab():
 
         sel_d = pd.to_datetime(timeline_selected).date()
         today_d = bd_today()
-        # If historical day is selected, filter to that day's dispatches
-        if sel_d != today_d:
-            df_live = filter_orders_to_date(full_timeline_src, sel_d)
-        elif selected_view in {
+        # If historical day is selected or in shipped view, filter to that day's dispatches
+        if sel_d != today_d or selected_view in {
             "Today Shipped",
             "Today",
             "Last Day Shipped",
@@ -813,7 +809,7 @@ def render_live_tab():
     if selected_view == "All Orders" and not df_live.empty:
         _render_order_pipeline_summary(df_live)
 
-    # ── Product-Wise Shipped & Completed Orders Export ───────────────────
+    # ── Product-Wise Shipped Orders Export ───────────────────────────────
     _render_dispatch_export(selected_view, raw_df=df_live)
 
     # ── Interactive Orders Ledger & Parcel Audit ─────────────────────────

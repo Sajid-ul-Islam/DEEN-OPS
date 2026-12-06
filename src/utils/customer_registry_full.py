@@ -313,12 +313,6 @@ def find_customer(
     return None
 
 
-def is_returning(billing: dict, order_date, registry: Optional[dict] = None) -> bool:
-    """True if this customer has a known order strictly before `order_date`."""
-    cls = classify_customer(billing, order_date, registry)
-    return cls == "returning"
-
-
 def classify_customer(
     billing: dict,
     order_date,

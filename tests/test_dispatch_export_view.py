@@ -30,7 +30,7 @@ def test_render_dispatch_export_with_data():
                 "Variation ID": 502,
                 "Quantity": 1,
                 "Item Cost": 2500.0,
-                "Order Status": "completed",
+                "Order Status": "shipped",
                 "Order Date Modified": now_ts,
                 "mod_dt_parsed": pd.to_datetime(now_ts),
                 "dt_parsed": pd.to_datetime(now_ts),
@@ -41,7 +41,27 @@ def test_render_dispatch_export_with_data():
                 "Shipping City": "Dhaka",
                 "Shipping Address 1": "Mirpur 10",
                 "Pathao Consignment ID": "PTC123456",
-            }
+            },
+            {
+                "Order ID": 19002,
+                "Item Name": "Excluded Completed Item",
+                "SKU": "DEEN-PJ-002",
+                "Product ID": 503,
+                "Variation ID": 504,
+                "Quantity": 1,
+                "Item Cost": 3000.0,
+                "Order Status": "completed",
+                "Order Date Modified": now_ts,
+                "mod_dt_parsed": pd.to_datetime(now_ts),
+                "dt_parsed": pd.to_datetime(now_ts),
+                "_order_source": "Online",
+                "Stock Out Outlet": "Wari",
+                "Full Name (Billing)": "Karim Mia",
+                "Phone (Billing)": "01722000000",
+                "Shipping City": "Dhaka",
+                "Shipping Address 1": "Wari",
+                "Pathao Consignment ID": "PTC654321",
+            },
         ]
     )
 
@@ -52,9 +72,10 @@ def test_render_dispatch_export_with_data():
     ):
         render_dispatch_export(raw_df=sample_df)
 
-        # Ensure dataframe was displayed
+        # Ensure dataframe was displayed and excludes completed orders
         assert mock_df.called
         displayed_df = mock_df.call_args_list[0][0][0]
+        assert len(displayed_df) == 1
         assert "Stock Out Outlet" in displayed_df.columns
         assert displayed_df.iloc[0]["Stock Out Outlet"] == "Mirpur"
         assert "Unit COGS" in displayed_df.columns

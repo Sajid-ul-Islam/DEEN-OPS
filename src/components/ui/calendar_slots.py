@@ -2,6 +2,7 @@ from datetime import date, datetime, time, timedelta
 
 import streamlit as st
 
+from src.config.constants import bd_today
 from src.state.persistence import save_state
 
 # Default shift cutoff: 18:00 (6:00 PM Bangladesh time)
@@ -163,7 +164,7 @@ def render_operational_slots_calendar():
     st.divider()
 
     # ── Current Holiday List Preview ─────────────────────────────────────────
-    today = datetime.now().date()
+    today = bd_today()
     upcoming = [
         h for h in sorted(hols) if datetime.strptime(h, "%Y-%m-%d").date() >= today
     ]

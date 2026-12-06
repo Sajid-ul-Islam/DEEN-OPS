@@ -65,13 +65,11 @@ def render_executive_briefing_card(
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.markdown(
-                f"""
-                <div style="background: linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%); border: 1px solid #86efac; border-radius: 8px; padding: 12px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #166534; text-transform: uppercase;">💰 Revenue & Value</div>
-                    <div style="font-size: 20px; font-weight: 800; color: #14532d; margin-top: 4px;">৳ {revenue:,.0f}</div>
-                    <div style="font-size: 12px; color: #15803d; margin-top: 2px;">AOV: <strong>৳ {aov:,.0f}</strong></div>
-                </div>
-                """,
+                f'<div class="briefing-chip briefing-chip--revenue" role="region" aria-label="Revenue and Value">'
+                f'<div class="briefing-chip-label"><span aria-hidden="true">💰 </span>Revenue &amp; Value</div>'
+                f'<div class="briefing-chip-value">৳ {revenue:,.0f}</div>'
+                f'<div class="briefing-chip-sub">AOV: <strong>৳ {aov:,.0f}</strong></div>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
         with c2:
@@ -79,35 +77,29 @@ def render_executive_briefing_card(
                 round(items_count / orders_count, 1) if orders_count > 0 else 0.0
             )
             st.markdown(
-                f"""
-                <div style="background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border: 1px solid #93c5fd; border-radius: 8px; padding: 12px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #1e40af; text-transform: uppercase;">📦 Order Volume</div>
-                    <div style="font-size: 20px; font-weight: 800; color: #1e3a8a; margin-top: 4px;">{orders_count:,} <span style="font-size: 13px; font-weight: 600;">orders</span></div>
-                    <div style="font-size: 12px; color: #2563eb; margin-top: 2px;">{items_count:,} units ({items_per_order}/ord)</div>
-                </div>
-                """,
+                f'<div class="briefing-chip briefing-chip--orders" role="region" aria-label="Order Volume">'
+                f'<div class="briefing-chip-label"><span aria-hidden="true">📦 </span>Order Volume</div>'
+                f'<div class="briefing-chip-value">{orders_count:,} <span style="font-size: 13px; font-weight: 600;">orders</span></div>'
+                f'<div class="briefing-chip-sub">{items_count:,} units ({items_per_order}/ord)</div>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
         with c3:
             st.markdown(
-                f"""
-                <div style="background: linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%); border: 1px solid #d8b4fe; border-radius: 8px; padding: 12px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #6b21a8; text-transform: uppercase;">💎 DEEN Selects Share</div>
-                    <div style="font-size: 20px; font-weight: 800; color: #581c87; margin-top: 4px;">{sel_share_pct:.1f}%</div>
-                    <div style="font-size: 12px; color: #7e22ce; margin-top: 2px;">৳ {sel_rev:,.0f} luxury tier</div>
-                </div>
-                """,
+                f'<div class="briefing-chip briefing-chip--selects" role="region" aria-label="DEEN Selects Share">'
+                f'<div class="briefing-chip-label"><span aria-hidden="true">💎 </span>DEEN Selects Share</div>'
+                f'<div class="briefing-chip-value">{sel_share_pct:.1f}%</div>'
+                f'<div class="briefing-chip-sub">৳ {sel_rev:,.0f} luxury tier</div>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
         with c4:
             st.markdown(
-                f"""
-                <div style="background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%); border: 1px solid #fde68a; border-radius: 8px; padding: 12px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #92400e; text-transform: uppercase;">🚚 Dispatch Hand-off</div>
-                    <div style="font-size: 20px; font-weight: 800; color: #78350f; margin-top: 4px;">{dispatch_rate:.0f}%</div>
-                    <div style="font-size: 12px; color: #b45309; margin-top: 2px;">{dispatched} shipped · {pending} pending</div>
-                </div>
-                """,
+                f'<div class="briefing-chip briefing-chip--dispatch" role="region" aria-label="Dispatch Hand-off">'
+                f'<div class="briefing-chip-label"><span aria-hidden="true">🚚 </span>Dispatch Hand-off</div>'
+                f'<div class="briefing-chip-value">{dispatch_rate:.0f}%</div>'
+                f'<div class="briefing-chip-sub">{dispatched} shipped · {pending} pending</div>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
 

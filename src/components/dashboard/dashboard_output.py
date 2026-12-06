@@ -595,7 +595,7 @@ def _render_bottom_tabs(active_df, top, today_rev, today_qty, today_orders, toda
                             "qty": "Units",
                         }
                     )
-                    .assign(**{"Date": hist_df["date"].dt.strftime("%Y-%m-%d")})
+                    .assign(Date=hist_df["date"].dt.strftime("%Y-%m-%d"))
                     .sort_values("Date", ascending=False),
                     use_container_width=True,
                     hide_index=True,
@@ -848,7 +848,7 @@ def render_dashboard_output(
                 gross_rev = today_rev + cashback_disc
 
     # Category Share charts always render at the top
-    color_map = _render_charts(summ, total_rev=gross_rev, granular_df=active_df)
+    color_map = _render_charts(summ, total_rev=today_rev, granular_df=active_df)
 
     # ── Additional analysis view selector (below the charts) ──
     st.markdown("#### 🔍 Drill-Down Analysis")

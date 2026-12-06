@@ -90,12 +90,16 @@ def render_timeline_7d_bar(
             is_active = (current_selected == day.date_iso) or (
                 not current_selected and day.is_today
             )
-            border = "2px solid #2563eb" if is_active else "1px solid #e2e8f0"
-            bg = "#eff6ff" if is_active else "#ffffff"
+            card_cls = (
+                "timeline-7d-card timeline-7d-card--active"
+                if is_active
+                else "timeline-7d-card"
+            )
+            aria_current = ' aria-current="date"' if is_active else ""
 
             # Tag
             tag = (
-                "🌟 TODAY"
+                '<span aria-hidden="true">🌟 </span>TODAY'
                 if day.is_today
                 else ("PREV" if day.is_prev_day else day.day_short)
             )
@@ -109,18 +113,21 @@ def render_timeline_7d_bar(
                 reg_cnt = day.regular_order_count or (
                     day.order_count - day.exchange_count
                 )
-                orders_line = f'{reg_cnt} <span style="font-size: 11px; font-weight: 600; color: #2563eb;">orders</span> <span style="font-size: 10px; font-weight: 700; color: #7c3aed; background: rgba(124,58,237,0.1); padding: 1px 4px; border-radius: 4px;">+{day.exchange_count} ex</span>'
+                orders_line = (
+                    f'{reg_cnt} <span class="timeline-7d-unit">orders</span> '
+                    f'<span class="timeline-7d-ex">+{day.exchange_count} ex</span>'
+                )
             else:
-                orders_line = f'{day.order_count} <span style="font-size: 11px; font-weight: 600; color: #2563eb;">orders</span>'
+                orders_line = (
+                    f'{day.order_count} <span class="timeline-7d-unit">orders</span>'
+                )
 
             st.markdown(
-                f"""
-                <div style="border: {border}; background: {bg}; border-radius: 8px; padding: 10px 6px; text-align: center; margin-bottom: 6px;">
-                    <div style="font-size: 11px; font-weight: 700; color: #64748b; letter-spacing: 0.05em;">{tag}</div>
-                    <div style="font-size: 13px; font-weight: 700; color: #1e293b; margin: 2px 0;">{date_display} ({day.day_short})</div>
-                    <div style="font-size: 18px; font-weight: 800; color: #0f172a; margin-top: 4px;">{orders_line}</div>
-                </div>
-                """,
+                f'<div class="{card_cls}" role="region" aria-label="{date_display} ({day.day_short}) dispatch count"{aria_current}>'
+                f'<div class="timeline-7d-tag">{tag}</div>'
+                f'<div class="timeline-7d-date">{date_display} ({day.day_short})</div>'
+                f'<div class="timeline-7d-count">{orders_line}</div>'
+                f"</div>",
                 unsafe_allow_html=True,
             )
 

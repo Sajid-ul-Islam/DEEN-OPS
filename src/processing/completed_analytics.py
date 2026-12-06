@@ -359,12 +359,211 @@ def classify_order_source(
     return "Online"
 
 
+_CUSTOMER_NAME_CANDIDATES = (
+    "Full Name (Billing)",
+    "Customer Name",
+    "Customer",
+    "Full Name",
+    "Billing Name",
+    "name",
+    "billing_name",
+    "first_name",
+)
+
+_PHONE_COL_CANDIDATES = (
+    "Phone (Billing)",
+    "Billing Phone",
+    "Phone",
+    "Customer Phone",
+    "phone",
+    "billing_phone",
+    "Phone Number",
+    "phone_number",
+)
+
+_ONLINE_EXACT_SOURCES = frozenset(
+    {
+        "checkout",
+        "store-api",
+        "checkout-draft",
+        "online",
+        "web",
+        "website",
+        "ecom",
+        "e-commerce",
+        "digital",
+    }
+)
+
+_OUTLET_EXACT_SOURCES = frozenset(
+    {
+        "outlet",
+        "store",
+        "pos",
+        "wepos",
+        "physical",
+        "retail",
+        "offline",
+        "admin",
+        "manual",
+        "rest-api",
+        "phone-order",
+    }
+)
+
+_EMPTY_SENTINELS = frozenset({"", "nan", "none", "null", "undefined"})
+
+
+def classify_order_sources_vectorized(
+    df: pd.DataFrame,
+    source_col: Optional[str] = None,
+) -> pd.Series:
+    """Vectorized equivalent of ``classify_order_source`` across a DataFrame.
+
+    Follows the exact same priority chain as ``classify_order_source`` (0: walk-in /
+    blank phone / blank address, 1: explicit source / Created via, 2: Order ID suffix,
+    3: Dispatch Suggestion / Warehouse Outlet, 4: Payment Method Title, default Online)
+    without per-row Python ``df.apply(axis=1)`` overhead.
+    """
+    if df is None or df.empty:
+        return pd.Series(dtype="object", index=df.index if df is not None else None)
+
+    result = pd.Series(pd.NA, index=df.index, dtype="object")
+
+    def _assign_unmatched(mask: pd.Series, label: str) -> None:
+        unmatched = result.isna()
+        if unmatched.any():
+            hit = unmatched & mask
+            if hit.any():
+                result.loc[hit] = label
+
+    def _clean_str_series(col: str) -> pd.Series:
+        s = df[col]
+        na_mask = s.isna()
+        cleaned = s.astype(str).str.strip().str.lower()
+        return cleaned.mask(na_mask, "")
+
+    # 0a. Walk-in customer name check
+    for c_col in _CUSTOMER_NAME_CANDIDATES:
+        if c_col in df.columns:
+            cleaned = _clean_str_series(c_col)
+            valid = ~cleaned.isin(_EMPTY_SENTINELS)
+            walkin = valid & cleaned.str.contains(
+                WALKIN_CUSTOMER_PATTERN, regex=True, na=False
+            )
+            _assign_unmatched(walkin, "Outlet")
+
+    # 0b. Blank phone check (only when at least one phone column is present)
+    present_phones = [c for c in _PHONE_COL_CANDIDATES if c in df.columns]
+    if present_phones:
+        all_blank_phone = pd.Series(True, index=df.index)
+        for col in present_phones:
+            cleaned = _clean_str_series(col)
+            all_blank_phone &= cleaned.isin(_EMPTY_SENTINELS)
+        _assign_unmatched(all_blank_phone, "Outlet")
+
+    # 0c. Blank address check (only when at least one address column is present)
+    present_addrs = [c for c in CANDIDATE_ADDRESS_COLS if c in df.columns]
+    if present_addrs:
+        all_blank_addr = pd.Series(True, index=df.index)
+        for col in present_addrs:
+            cleaned = _clean_str_series(col)
+            all_blank_addr &= cleaned.isin(BLANK_ADDRESS_STRINGS)
+        _assign_unmatched(all_blank_addr, "Outlet")
+
+    # 1. Explicit source / created_via columns
+    src_candidates: list[str] = []
+    if source_col and source_col in df.columns:
+        src_candidates.append(source_col)
+    for col in (
+        "Created via",
+        "created_via",
+        "Order Source",
+        "Source",
+        "sales_channel",
+        "Sales Channel",
+        "order_source",
+        "OrderSource",
+        "fulfillment_source",
+    ):
+        if col in df.columns and col not in src_candidates:
+            src_candidates.append(col)
+
+    for col in src_candidates:
+        if not result.isna().any():
+            break
+        cleaned = _clean_str_series(col)
+        valid = ~cleaned.isin({"", "nan", "none", "null"})
+        if not valid.any():
+            continue
+        is_online = valid & (
+            cleaned.isin(_ONLINE_EXACT_SOURCES)
+            | cleaned.str.contains("checkout|online|web", regex=True, na=False)
+        )
+        _assign_unmatched(is_online, "Online")
+
+        is_outlet = valid & (
+            cleaned.isin(_OUTLET_EXACT_SOURCES)
+            | cleaned.str.contains("pos|outlet|store|admin", regex=True, na=False)
+        )
+        _assign_unmatched(is_outlet, "Outlet")
+
+        if col in ("Created via", "created_via"):
+            _assign_unmatched(valid, "Outlet")
+
+    # 2. Order ID / Order Number suffix conventions
+    suffix_pat = r"(?:[ \-_][cws])$"
+    for col_key in ("Order ID", "Order Number", "order_id", "order_number"):
+        if col_key in df.columns and result.isna().any():
+            cleaned = _clean_str_series(col_key)
+            _assign_unmatched(
+                cleaned.str.contains(suffix_pat, regex=True, na=False), "Outlet"
+            )
+
+    # 3. Dispatch Suggestion / Warehouse Outlet
+    for col_key in ("Dispatch Suggestion", "Warehouse Outlet", "WarehouseOutlet"):
+        if col_key in df.columns and result.isna().any():
+            cleaned = _clean_str_series(col_key)
+            non_ecom = ~cleaned.isin({"", "nan", "none", "ecom-mirpur", "ecom mirpur"})
+            outlet_disp = non_ecom & cleaned.str.contains(
+                "wari|cumilla|sylhet|outlet", regex=True, na=False
+            )
+            _assign_unmatched(outlet_disp, "Outlet")
+
+    # 4. Payment Method Title
+    online_pm_pat = "|".join(re.escape(k) for k in ONLINE_PAYMENT_KEYWORDS)
+    for col_key in (
+        "Payment Method Title",
+        "payment_method_title",
+        "Payment Method",
+        "payment_method",
+    ):
+        if col_key in df.columns and result.isna().any():
+            cleaned = _clean_str_series(col_key)
+            valid = ~cleaned.isin({"", "nan", "none", "null"})
+            if not valid.any():
+                continue
+            is_outlet_pm = valid & (
+                cleaned.isin(OUTLET_PAYMENT_METHODS)
+                | cleaned.str.contains(
+                    "pos|counter|outlet|store cash", regex=True, na=False
+                )
+            )
+            _assign_unmatched(is_outlet_pm, "Outlet")
+            is_online_pm = valid & cleaned.str.contains(
+                online_pm_pat, regex=True, na=False
+            )
+            _assign_unmatched(is_online_pm, "Online")
+
+    return result.fillna("Online")
+
+
 def filter_online_orders(df: pd.DataFrame) -> pd.DataFrame:
     """Filter DataFrame to only include online website checkout orders (exclude physical outlet/POS orders)."""
     if df is None or df.empty:
         return df
     source_col = detect_source_column(df)
-    sources = df.apply(lambda r: classify_order_source(r, source_col), axis=1)
+    sources = classify_order_sources_vectorized(df, source_col)
     return df[sources == "Online"].copy()
 
 
@@ -375,8 +574,9 @@ def filter_shipped_order_items(
     source_filter: str = "Both",
 ) -> pd.DataFrame:
     """
-    Filter DataFrame to shipped/completed line items within a date range (inclusive),
+    Filter DataFrame to shipped line items within a date range (inclusive),
     preserving product-level granularity (one row per item/SKU).
+    Excludes 'completed' / 'wc-completed' statuses.
     """
     if df is None or df.empty:
         return pd.DataFrame()
@@ -391,11 +591,12 @@ def filter_shipped_order_items(
     if status_col is None:
         return pd.DataFrame()
 
-    # Filter to shipped/completed statuses, excluding exchange orders.
+    # Filter to shipped statuses only (excluding completed and exchange orders).
     # Exchange orders are replacements, not new shipments, and their
     # mod_dt_parsed may have been bumped to today by the exchange operation.
     status_lower = df[status_col].astype(str).str.lower().str.strip()
     shipped_mask = status_lower.isin([s.lower() for s in SHIPPED_STATUSES])
+    from src.processing.orders.date_utils import safe_coerce_datetime_naive
     from src.processing.orders.status_filters import _detect_exchange_mask
 
     exchange_mask = _detect_exchange_mask(df)
@@ -404,32 +605,32 @@ def filter_shipped_order_items(
     if shipped_df.empty:
         return shipped_df
 
-    # Resolve date column (completion/modification timestamp prioritized)
-    mod_col = None
-    if "mod_dt_parsed" in shipped_df.columns:
-        mod_col = "mod_dt_parsed"
-    elif "Order Date Modified" in shipped_df.columns:
-        mod_col = "Order Date Modified"
+    # Resolve date column in BDT (Asia/Dhaka) via safe_coerce_datetime_naive
+    mod_col = (
+        "mod_dt_parsed"
+        if "mod_dt_parsed" in shipped_df.columns
+        else "Order Date Modified"
+        if "Order Date Modified" in shipped_df.columns
+        else None
+    )
+    date_col = (
+        "dt_parsed"
+        if "dt_parsed" in shipped_df.columns
+        else "Order Date"
+        if "Order Date" in shipped_df.columns
+        else None
+    )
 
-    date_col = None
-    if "dt_parsed" in shipped_df.columns:
-        date_col = "dt_parsed"
-    elif "Order Date" in shipped_df.columns:
-        date_col = "Order Date"
-
-    if mod_col:
-        dt_mod = pd.to_datetime(shipped_df[mod_col], errors="coerce")
-        if dt_mod.dt.tz is not None:
-            dt_mod = dt_mod.dt.tz_localize(None)
-    else:
-        dt_mod = pd.Series(pd.NaT, index=shipped_df.index)
-
-    if date_col:
-        dt_create = pd.to_datetime(shipped_df[date_col], errors="coerce")
-        if dt_create.dt.tz is not None:
-            dt_create = dt_create.dt.tz_localize(None)
-    else:
-        dt_create = pd.Series(pd.NaT, index=shipped_df.index)
+    dt_mod = (
+        safe_coerce_datetime_naive(shipped_df[mod_col])
+        if mod_col
+        else pd.Series(pd.NaT, index=shipped_df.index)
+    )
+    dt_create = (
+        safe_coerce_datetime_naive(shipped_df[date_col])
+        if date_col
+        else pd.Series(pd.NaT, index=shipped_df.index)
+    )
 
     dt_effective = dt_mod.fillna(dt_create)
 
@@ -450,9 +651,7 @@ def filter_shipped_order_items(
     # Apply source filter if specified
     source_col = detect_source_column(result)
     if source_filter != "Both":
-        result["_order_source"] = result.apply(
-            lambda row: classify_order_source(row, source_col), axis=1
-        )
+        result["_order_source"] = classify_order_sources_vectorized(result, source_col)
         result = result[result["_order_source"] == source_filter]
 
     return result

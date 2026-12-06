@@ -49,13 +49,41 @@ class Timeline7dReport:
     total_7d_regular_orders: int = 0
 
 
+_SHIPPED_DATE_PRIORITY_COLS = (
+    "mod_dt_parsed",
+    "Order Date Modified",
+    "date_modified",
+    "date_modified_gmt",
+    "Date Completed",
+    "date_completed",
+    "date_completed_gmt",
+)
+
+
+def _resolve_effective_shipped_date(df: pd.DataFrame) -> pd.Series:
+    """Coalesce authoritative shipped timestamps in strict priority order.
+
+    Precedence: mod_dt_parsed -> Order Date Modified / date_modified -> Date Completed.
+    Never falls back to creation date so past orders only count on their shipped date.
+    """
+    if df.empty:
+        return pd.Series(dtype="object")
+
+    resolved = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns]")
+    for col in _SHIPPED_DATE_PRIORITY_COLS:
+        if col in df.columns:
+            candidate = safe_coerce_datetime_naive(df[col])
+            resolved = resolved.fillna(candidate)
+    return resolved.dt.date
+
+
 def build_7day_dispatch_timeline(
     full_orders_df: pd.DataFrame,
     reference_date: date | None = None,
 ) -> Timeline7dReport:
     """Aggregate the rolling 7-day dispatch history from orders data.
 
-    Only orders completed/shipped on that day are counted.
+    Only orders explicitly marked shipped on that day are counted (excludes completed).
 
     Args:
         full_orders_df: DataFrame of orders across recent dates.
@@ -88,7 +116,7 @@ def build_7day_dispatch_timeline(
         except Exception:
             pass
 
-    # 2. Strict Status Whitelist: only completed/shipped count as dispatches
+    # 2. Strict Status Whitelist: only shipped orders count as dispatches (excludes completed)
     status_col = next(
         (c for c in ["Order Status", "status", "Status"] if c in df.columns),
         None,
@@ -107,34 +135,8 @@ def build_7day_dispatch_timeline(
         (c for c in ["Quantity", "quantity", "Total Qty"] if c in df.columns), None
     )
 
-    comp_col = next(
-        (c for c in ["date_completed", "Date Completed"] if c in df.columns),
-        None,
-    )
-    mod_col = next(
-        (
-            c
-            for c in ["mod_dt_parsed", "Order Date Modified", "date_modified"]
-            if c in df.columns
-        ),
-        None,
-    )
-
     if not df.empty:
-        dt_comp = (
-            safe_coerce_datetime_naive(df[comp_col])
-            if comp_col
-            else pd.Series(pd.NaT, index=df.index)
-        )
-        dt_mod = (
-            safe_coerce_datetime_naive(df[mod_col])
-            if mod_col
-            else pd.Series(pd.NaT, index=df.index)
-        )
-        # Authoritative shipment date precedence: date_completed -> date_modified.
-        # NEVER fall back to date_created, because orders created in the past must only
-        # count on the exact date they were shipped/completed.
-        df["_effective_date"] = dt_comp.fillna(dt_mod).dt.date
+        df["_effective_date"] = _resolve_effective_shipped_date(df)
     else:
         df["_effective_date"] = pd.Series(dtype="object")
 
@@ -250,9 +252,9 @@ def filter_orders_to_date(
     shipped_only: bool = True,
     online_only: bool = True,
 ) -> pd.DataFrame:
-    """Filter orders DataFrame to records completed/shipped on target_date (BDT).
+    """Filter orders DataFrame to records marked shipped on target_date (BDT).
 
-    Strictly honors authoritative completion date (date_completed -> date_modified).
+    Strictly honors authoritative shipped date (mod_dt_parsed / date_modified -> date_completed).
 
     Args:
         df: Input orders DataFrame.
@@ -290,44 +292,7 @@ def filter_orders_to_date(
             res = res[status_lower.isin([s.lower() for s in SHIPPED_STATUSES])]
 
     # 3. Resolve authoritative shipment date
-    comp_col = next(
-        (
-            c
-            for c in [
-                "Date Completed",
-                "date_completed",
-                "date_completed_gmt",
-            ]
-            if c in res.columns
-        ),
-        None,
-    )
-    mod_col = next(
-        (
-            c
-            for c in [
-                "mod_dt_parsed",
-                "Order Date Modified",
-                "date_modified",
-                "date_modified_gmt",
-            ]
-            if c in res.columns
-        ),
-        None,
-    )
-
-    dt_comp = (
-        safe_coerce_datetime_naive(res[comp_col])
-        if comp_col
-        else pd.Series(pd.NaT, index=res.index)
-    )
-    dt_mod = (
-        safe_coerce_datetime_naive(res[mod_col])
-        if mod_col
-        else pd.Series(pd.NaT, index=res.index)
-    )
-
-    eff_date = dt_comp.fillna(dt_mod).dt.date
+    eff_date = _resolve_effective_shipped_date(res)
 
     if isinstance(target_date, str):
         target_d = pd.to_datetime(target_date).date()

@@ -423,16 +423,16 @@ def _render_dashboard_view_selector():
 
     if today_val.weekday() == 5:
         descriptions = {
-            "All Orders": "Today's online checkout orders + backlog unfulfilled queue (Friday included in Saturday)",
-            "Today Shipped": "Online checkout orders shipped on Friday + Saturday (off-day dispatches rolled into Saturday)",
-            "Last Day Shipped": f"Online checkout orders shipped on {prev_day_name} (last operational working day, skipping Friday)",
+            "All Orders": "Today's online checkout orders + backlog unfulfilled queue (Friday included in Saturday, excludes completed)",
+            "Today Shipped": "Online checkout orders marked shipped on Friday + Saturday (off-day dispatches rolled into Saturday, excludes completed)",
+            "Last Day Shipped": f"Online checkout orders marked shipped on {prev_day_name} (last operational working day, skipping Friday, excludes completed)",
             "Queue": "All online checkout orders on hold, waiting, or pending across all dates",
         }
     else:
         descriptions = {
-            "All Orders": "Today's online checkout orders + backlog unfulfilled queue + orders completed today",
-            "Today Shipped": "Online checkout orders shipped or completed today (00:00–23:59 BD time)",
-            "Last Day Shipped": f"Online checkout orders shipped on {prev_day_name} (previous working day)",
+            "All Orders": "Today's online checkout orders + backlog unfulfilled queue + orders marked shipped today (excludes completed)",
+            "Today Shipped": "Online checkout orders marked shipped today (00:00–23:59 BD time, excludes completed)",
+            "Last Day Shipped": f"Online checkout orders marked shipped on {prev_day_name} (previous working day, excludes completed)",
             "Queue": "All online checkout orders on hold, waiting, or pending across all dates",
         }
 

@@ -26,7 +26,6 @@ class BaseCourierClient(ABC):
         **kwargs: Any,
     ) -> dict[str, Any]:
         """Create a single parcel delivery order."""
-        pass
 
     @abstractmethod
     def get_order_status(
@@ -35,9 +34,7 @@ class BaseCourierClient(ABC):
         order_id: Optional[str | int] = None,
     ) -> dict[str, Any]:
         """Retrieve tracking status and delivery history for a consignment."""
-        pass
 
     @abstractmethod
     def get_stores(self) -> list[dict[str, Any]]:
         """Retrieve list of registered merchant pickup locations/warehouses."""
-        pass

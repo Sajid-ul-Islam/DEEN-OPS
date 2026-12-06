@@ -133,3 +133,74 @@ def test_all_orders_no_slot_fallback_keeps_processing(op_state):
     all_orders = filter_all_orders_to_slot(df_live, "Today")
 
     assert 501 in set(all_orders["Order ID"])
+
+
+# ── Invariant 4: exclude completed; only orders marked shipped today count ───
+
+
+def test_completed_orders_excluded_only_shipped_today_rendered(op_state):
+    from datetime import date, datetime
+
+    from src.processing.completed_analytics import filter_shipped_order_items
+    from src.processing.data_processing import (
+        compute_live_filter_counts,
+        filter_actual_sales,
+        filter_live_dashboard_view,
+        filter_shipped_by_slot,
+    )
+
+    ref_date = date(2026, 11, 9)  # Monday
+    today_dt = datetime(2026, 11, 9, 14, 0, 0)
+    yesterday_dt = datetime(2026, 11, 8, 14, 0, 0)
+
+    orders = [
+        # Marked shipped today -> MUST be rendered as shipped
+        (601, "shipped", yesterday_dt, today_dt, "DD601"),
+        # Marked wc-shipped today -> MUST be rendered as shipped
+        (602, "wc-shipped", today_dt, today_dt, "DD602"),
+        # Marked completed today -> MUST be EXCLUDED from Shipped AND All Orders
+        (603, "completed", today_dt, today_dt, "DD603"),
+        # Marked wc-completed today -> MUST be EXCLUDED from Shipped AND All Orders
+        (604, "wc-completed", today_dt, today_dt, "DD604"),
+        # Marked shipped yesterday -> NOT Today Shipped, YES Last Day Shipped
+        (605, "shipped", yesterday_dt, yesterday_dt, "DD605"),
+        # Active processing order -> in All Orders, NOT Shipped
+        (606, "processing", today_dt, today_dt, ""),
+    ]
+    df = build_order_df(orders)
+
+    today_shipped = filter_live_dashboard_view(
+        df, "Today Shipped", reference_date=ref_date
+    )
+    assert set(today_shipped["Order ID"]) == {601, 602}
+
+    last_day_shipped = filter_live_dashboard_view(
+        df, "Last Day Shipped", reference_date=ref_date
+    )
+    assert set(last_day_shipped["Order ID"]) == {605}
+
+    all_orders_view = filter_live_dashboard_view(
+        df, "All Orders", reference_date=ref_date
+    )
+    assert set(all_orders_view["Order ID"]) == {601, 602, 606}
+    assert 603 not in set(all_orders_view["Order ID"])
+    assert 604 not in set(all_orders_view["Order ID"])
+
+    counts = compute_live_filter_counts(df, reference_date=ref_date)
+    assert counts["Today Shipped"] == 2
+    assert counts["Last Day Shipped"] == 1
+    assert counts["All Orders"] == 3
+
+    actual_sales = filter_actual_sales(df)
+    assert set(actual_sales["Order ID"]) == {601, 602, 605}
+
+    exported_today = filter_shipped_order_items(df, start_date=ref_date)
+    assert set(exported_today["Order ID"]) == {601, 602}
+
+    all_slot = filter_all_orders_to_slot(df, "Today")
+    assert 603 not in set(all_slot["Order ID"])
+    assert 604 not in set(all_slot["Order ID"])
+
+    shipped_slot = filter_shipped_by_slot(df, "Today")
+    assert 603 not in set(shipped_slot["Order ID"])
+    assert 604 not in set(shipped_slot["Order ID"])

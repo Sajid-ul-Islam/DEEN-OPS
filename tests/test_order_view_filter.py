@@ -102,10 +102,12 @@ def test_filter_actual_sales_excludes_transitional_statuses(fake_session):
             (2, "shipped", "2026-08-13 10:00:00", "2026-08-13 12:00:00"),
             (3, "confirmed", "2026-08-13 10:00:00", "2026-08-13 12:00:00"),
             (4, "on-hold", "2026-08-13 10:00:00", "2026-08-13 12:00:00"),
+            (5, "wc-shipped", "2026-08-13 10:00:00", "2026-08-13 12:00:00"),
         ]
     )
 
-    assert set(filter_actual_sales(df)["Order ID"]) == {1, 2}
+    # Only shipped / wc-shipped count; completed and transitional states are excluded.
+    assert set(filter_actual_sales(df)["Order ID"]) == {2, 5}
 
 
 def test_live_dashboard_today_and_last_day_are_sales_only():
@@ -113,9 +115,11 @@ def test_live_dashboard_today_and_last_day_are_sales_only():
     df = _orders(
         [
             (1, "shipped", "2026-09-08 09:00:00", "2026-09-11 10:00:00"),
-            (2, "completed", "2026-09-10 09:00:00", "2026-09-10 12:00:00"),
+            (2, "wc-shipped", "2026-09-10 09:00:00", "2026-09-10 12:00:00"),
             (3, "processing", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (4, "cancelled", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
+            (5, "completed", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
+            (6, "completed", "2026-09-10 09:00:00", "2026-09-10 12:00:00"),
         ]
     )
 
@@ -156,7 +160,7 @@ def test_live_dashboard_all_orders_excludes_hold_waiting_and_cancelled():
     reference = date(2026, 9, 11)
     df = _orders(
         [
-            (1, "completed", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
+            (1, "shipped", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (2, "processing", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (3, "cancelled", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (4, "processing", "2026-09-10 09:00:00", "2026-09-10 10:00:00"),
@@ -166,11 +170,12 @@ def test_live_dashboard_all_orders_excludes_hold_waiting_and_cancelled():
             (8, "on-hold", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (9, "waiting", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (10, "pending", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
+            (11, "completed", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
         ]
     )
 
-    # IDs 1 (today completed), 2 (today processing), 4 (prior unfulfilled queue processing) are kept.
-    # Cancelled (3) and hold/waiting/pending (5, 7, 8, 9, 10) are excluded.
+    # IDs 1 (today shipped), 2 (today processing), 4 (prior unfulfilled queue processing) are kept.
+    # Cancelled (3), completed (6, 11), and hold/waiting/pending (5, 7, 8, 9, 10) are excluded.
     assert set(filter_live_dashboard_view(df, "All Orders", reference)["Order ID"]) == {
         1,
         2,
@@ -182,13 +187,14 @@ def test_compute_live_filter_counts_matches_filter_views():
     reference = date(2026, 9, 11)
     df = _orders(
         [
-            (1, "completed", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
+            (1, "shipped", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (2, "processing", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (3, "cancelled", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
             (4, "processing", "2026-09-10 09:00:00", "2026-09-10 10:00:00"),
             (5, "on-hold", "2026-09-10 09:00:00", "2026-09-10 10:00:00"),
-            (6, "completed", "2026-09-10 09:00:00", "2026-09-10 10:00:00"),
+            (6, "shipped", "2026-09-10 09:00:00", "2026-09-10 10:00:00"),
             (7, "waiting", "2026-09-09 09:00:00", "2026-09-09 10:00:00"),
+            (8, "completed", "2026-09-11 09:00:00", "2026-09-11 10:00:00"),
         ]
     )
     counts = compute_live_filter_counts(df, reference)
@@ -200,13 +206,14 @@ def test_compute_live_filter_counts_matches_filter_views():
     }
 
 
-def test_earlier_order_completed_today_included_in_all_orders():
-    """An order placed 3 days ago and completed today must show in both Today Shipped and All Orders."""
+def test_earlier_order_shipped_today_included_in_all_orders():
+    """An order placed 3 days ago and shipped today shows in Today Shipped and All Orders; completed is excluded."""
     reference = date(2026, 10, 12)
     df = _orders(
         [
-            (17176, "completed", "2026-10-09 19:25:15", "2026-10-12 15:18:18"),
+            (17176, "shipped", "2026-10-09 19:25:15", "2026-10-12 15:18:18"),
             (17177, "processing", "2026-10-12 10:00:00", "2026-10-12 10:00:00"),
+            (17178, "completed", "2026-10-09 19:25:15", "2026-10-12 15:18:18"),
         ]
     )
     today_shipped = filter_live_dashboard_view(
@@ -217,6 +224,8 @@ def test_earlier_order_completed_today_included_in_all_orders():
 
     assert 17176 in set(today_shipped["Order ID"])
     assert 17176 in set(all_orders["Order ID"])
+    assert 17178 not in set(today_shipped["Order ID"])
+    assert 17178 not in set(all_orders["Order ID"])
     assert counts["All Orders"] == 2
     assert counts["Today Shipped"] == 1
 
@@ -345,12 +354,13 @@ def test_all_orders_comparison_frame_resolves_previous_day(fake_session):
     # Today is 2026-08-13 (frozen by fake_session fixture)
     orders_df = _orders(
         [
-            (101, "completed", "2026-08-13 10:00:00", "2026-08-13 11:00:00"),
+            (101, "shipped", "2026-08-13 10:00:00", "2026-08-13 11:00:00"),
             (102, "processing", "2026-08-13 10:00:00", "2026-08-13 10:00:00"),
-            (201, "completed", "2026-08-12 10:00:00", "2026-08-12 11:00:00"),
+            (201, "shipped", "2026-08-12 10:00:00", "2026-08-12 11:00:00"),
             (202, "processing", "2026-08-12 10:00:00", "2026-08-12 10:00:00"),
             (203, "cancelled", "2026-08-12 10:00:00", "2026-08-12 10:00:00"),
             (204, "on-hold", "2026-08-12 10:00:00", "2026-08-12 10:00:00"),
+            (205, "completed", "2026-08-12 10:00:00", "2026-08-12 11:00:00"),
         ]
     )
     orders_df["Item Cost"] = 500
@@ -361,7 +371,7 @@ def test_all_orders_comparison_frame_resolves_previous_day(fake_session):
 
     cmp_df = _get_comparison_frame("All Orders", "Today", "All Orders")
     assert cmp_df is not None and not cmp_df.empty
-    # Orders 201 (completed) and 202 (processing) from yesterday must be in comparison
+    # Orders 201 (shipped) and 202 (processing) from yesterday must be in comparison; completed (205) excluded
     assert set(cmp_df["Order ID"]) == {201, 202}
 
 
@@ -374,9 +384,10 @@ def test_today_shipped_comparison_frame_resolves_last_day_shipped(fake_session):
 
     orders_df = _orders(
         [
-            (101, "completed", "2026-08-13 10:00:00", "2026-08-13 11:00:00"),
+            (101, "shipped", "2026-08-13 10:00:00", "2026-08-13 11:00:00"),
             (201, "shipped", "2026-08-12 10:00:00", "2026-08-12 11:00:00"),
             (202, "processing", "2026-08-12 10:00:00", "2026-08-12 10:00:00"),
+            (203, "completed", "2026-08-12 10:00:00", "2026-08-12 11:00:00"),
         ]
     )
     orders_df["Item Cost"] = 500

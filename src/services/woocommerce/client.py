@@ -3,7 +3,7 @@ from datetime import datetime, time, timedelta
 import pandas as pd
 from requests.auth import HTTPBasicAuth
 
-from src.config.constants import BD_TZ, SHIPPED_STATUSES, bd_now
+from src.config.constants import BD_TZ, COMPLETED_STATUSES, SHIPPED_STATUSES, bd_now
 from src.config.settings import get_woocommerce_config
 from src.processing.column_detection import scrub_raw_dataframe
 from src.utils.http import request_with_backoff
@@ -388,7 +388,7 @@ def get_woocommerce_shipped_orders_count(after_iso: str, before_iso: str) -> int
         "per_page": 1,
         "after": after_iso,
         "before": before_iso,
-        "status": "shipped,completed",
+        "status": "shipped",
         "_fields": "id",
     }
 
@@ -661,18 +661,13 @@ def _apply_shipped_history(df_full):
         """Return the authoritative shipment date for an order in a shipped status.
 
         Authoritative Order of Precedence:
-        1. Date Completed from WooCommerce API: When an order is completed, WooCommerce
-           stamps `date_completed`. This timestamp is immutable in WooCommerce; subsequent
-           order edits/notes update `date_modified` but NEVER touch `date_completed`.
-           Thus, `date_completed` is the definitive ground truth for when fulfillment occurred.
-           Old orders modified today (e.g. notes/exchanges) retain their original past
-           `date_completed` and will never recount as shipped today.
-        2. Stored shipped_history date: If `date_completed` is missing (e.g. custom non-standard
-           status like 'shipped'), use the first-observed shipment timestamp recorded in history.
-        3. Fallback for new shipments without prior history:
-           Use `actual_mod_dt`. Only if the order was created > 14 days ago without completion date
-           or history does it fall back to `dt_create` to guard against ancient archival edits.
-           Normal multi-day fulfillment (e.g. weekend/holiday backlogs taking 1-3 days) is fully preserved.
+        1. Stored shipped_history date: Use the first-observed shipment timestamp
+           recorded in history so subsequent order edits/notes do not re-count an
+           already-shipped order on a later day.
+        2. New shipment without prior history: Use `actual_mod_dt` (when the order
+           was marked shipped), regardless of how many days ago the order was
+           created (so old backlog/hold orders shipped today still count today).
+        3. Fallback to `dt_completed` / `dt_create` only when `actual_mod_dt` is null.
         """
         nonlocal history_updated
         dt_create = pd.NaT
@@ -689,32 +684,36 @@ def _apply_shipped_history(df_full):
                 raw_c = raw_c.iloc[0]
             dt_completed = safe_coerce_datetime_naive(pd.Series([raw_c])).iloc[0]
 
-        # 1. Authoritative ground truth: date_completed from WooCommerce
-        if pd.notnull(dt_completed):
-            df_full.at[idx, "mod_dt_parsed"] = dt_completed
-            if shipped_history.get(oid) != str(dt_completed):
-                shipped_history[oid] = str(dt_completed)
-                history_updated = True
-            return
-
-        # 2. Stored shipment date from history (for non-completed shipped states)
+        # 1. Stored shipment date from history (prevents later edits from bumping date).
+        # Self-heal legacy entries that were previously clamped to dt_create by the old
+        # >14-day heuristic when a backlog order was first shipped.
         if oid in shipped_history:
             stored_dt = safe_coerce_datetime_naive(
                 pd.Series([shipped_history[oid]])
             ).iloc[0]
-            if pd.notnull(stored_dt):
+            was_clamped_to_create = (
+                pd.notnull(stored_dt)
+                and pd.notnull(dt_create)
+                and stored_dt == dt_create
+                and pd.notnull(actual_mod_dt)
+                and (actual_mod_dt - dt_create).days > 14
+            )
+            if pd.notnull(stored_dt) and not was_clamped_to_create:
                 df_full.at[idx, "mod_dt_parsed"] = stored_dt
                 return
 
-        # 3. New shipment without history
+        # 2. New shipment without history: authoritative date_modified when marked shipped
         if pd.notnull(actual_mod_dt):
-            if pd.notnull(dt_create) and (actual_mod_dt - dt_create).days > 14:
-                # Ancient order (> 14 days) modified today without completion date or history
-                shipped_history[oid] = str(dt_create)
-                df_full.at[idx, "mod_dt_parsed"] = dt_create
-            else:
-                shipped_history[oid] = str(actual_mod_dt)
-                df_full.at[idx, "mod_dt_parsed"] = actual_mod_dt
+            shipped_history[oid] = str(actual_mod_dt)
+            df_full.at[idx, "mod_dt_parsed"] = actual_mod_dt
+            history_updated = True
+            return
+
+        # 3. Fallback when date_modified is missing
+        fallback_dt = dt_completed if pd.notnull(dt_completed) else dt_create
+        if pd.notnull(fallback_dt):
+            shipped_history[oid] = str(fallback_dt)
+            df_full.at[idx, "mod_dt_parsed"] = fallback_dt
             history_updated = True
 
     for idx, row in df_full[is_shipped_mask].iterrows():
@@ -744,7 +743,7 @@ def _apply_shipped_history(df_full):
         "trash",
         "wc-trash",
     }
-    for idx, row in df_full[~is_shipped_mask].iterrows():
+    for _, row in df_full[~is_shipped_mask].iterrows():
         oid = str(row.get("Order ID", row.get("Order Number", "")))
         if not oid or oid not in shipped_history:
             continue
@@ -782,13 +781,16 @@ def _partition_operational_data(df_full):
 
     status_lower = df_full["Order Status"].astype(str).str.lower().str.strip()
     is_shipped = status_lower.isin([s.lower() for s in SHIPPED_STATUSES])
+    is_completed = status_lower.isin(COMPLETED_STATUSES)
     is_processing = status_lower.isin(["processing", "wc-processing", "process"])
     is_hold = status_lower.isin(["on-hold", "wc-on-hold", "hold", "wc-hold"])
     is_waiting = status_lower.isin(["pending", "waiting", "wc-pending", "wc-waiting"])
 
     modified_recent = df_full["mod_dt_parsed"] >= prev_cutoff
     created_recent = df_full["dt_parsed"] >= prev_cutoff
-    df_live = df_full[created_recent | modified_recent | is_processing].copy()
+    df_live = df_full[
+        ~is_completed & (created_recent | modified_recent | is_processing)
+    ].copy()
     df_prev = df_full[
         (df_full["mod_dt_parsed"] >= day_before_prev)
         & (df_full["mod_dt_parsed"] < prev_cutoff)

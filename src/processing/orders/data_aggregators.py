@@ -186,11 +186,9 @@ def prepare_granular_data(
         if "Order Status" not in df.columns:
             status_col = find_columns(df).get("status")
             if status_col:
-                df["Order Status"] = (
-                    df[status_col].fillna("completed").astype(str).str.lower()
-                )
+                df["Order Status"] = df[status_col].fillna("").astype(str).str.lower()
             else:
-                df["Order Status"] = "completed"
+                df["Order Status"] = "shipped"
 
         # Exclude pending payments, cancelled, and failed orders from all analytics
         df = df[

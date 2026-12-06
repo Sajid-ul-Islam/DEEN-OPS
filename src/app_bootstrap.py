@@ -118,18 +118,28 @@ def _render_nav_pills(
 # ── Sidebar sections ────────────────────────────────────────────────────────
 
 
+@st.cache_data(show_spinner=False)
+def _load_sidebar_logo_b64(path: str, mtime: float) -> str:
+    import base64
+
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode("utf-8")
+
+
 def _render_sidebar_branding() -> None:
     """Render the DEEN-OPS logo, title, and version badge in the sidebar."""
-    import base64
     import os
 
     logo_jpg = os.path.join("assets", "deen_logo.jpg")
-    logo_img_html = '<div style="font-size: 28px; line-height: 1; filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.5));">🛡️</div>'
+    logo_img_html = '<div aria-hidden="true" style="font-size: 28px; line-height: 1; filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.5));">🛡️</div>'
     if os.path.exists(logo_jpg):
         try:
-            with open(logo_jpg, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-                logo_img_html = f'<img src="data:image/jpeg;base64,{b64}" style="width: 36px; height: 36px; border-radius: 8px; object-fit: cover; box-shadow: 0 2px 8px rgba(0,0,0,0.2);">'
+            b64 = _load_sidebar_logo_b64(logo_jpg, os.path.getmtime(logo_jpg))
+            logo_img_html = (
+                f'<img src="data:image/jpeg;base64,{b64}" alt="DEEN-OPS Logo" '
+                f'style="width: 36px; height: 36px; border-radius: 8px; object-fit: cover; '
+                f'box-shadow: 0 2px 8px rgba(0,0,0,0.2); outline: 1px solid rgba(255,255,255,0.12); outline-offset: -1px;">'
+            )
         except Exception:
             pass
 
@@ -142,7 +152,7 @@ def _render_sidebar_branding() -> None:
                 <div class="sidebar-logo-sub">Command Terminal</div>
                 <div class="sidebar-version-badge">v10.0</div>
             </div>
-            <div class="sidebar-status-dot" title="System Online"></div>
+            <div class="sidebar-status-dot" title="System Online" aria-hidden="true"></div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -167,6 +177,8 @@ def _render_sidebar_user_context(is_auth_on: bool) -> None:
             ):
                 st.session_state.pop("auth_user", None)
                 st.session_state.pop("_bypass_auth", None)
+                st.session_state.pop("_pending_auth_cookie", None)
+                st.session_state["_clear_auth_cookie"] = True
                 st.rerun()
         st.divider()
     elif is_auth_on and hasattr(st, "user") and getattr(st.user, "is_logged_in", False):
@@ -483,9 +495,63 @@ def _route_page(selected_nav: str) -> None:
 # ── Public entry point ──────────────────────────────────────────────────────
 
 
+def _sync_auth_cookie() -> None:
+    """Persist or restore the signed auth session cookie across browser reloads."""
+    import json
+
+    from src.services.auth.wordpress_auth import (
+        SESSION_COOKIE_NAME,
+        SESSION_TTL_SECONDS,
+        is_user_authenticated,
+        verify_session_token,
+    )
+
+    if st.session_state.pop("_clear_auth_cookie", False):
+        try:
+            st.html(
+                f"""<script>
+                (function() {{
+                    var sec = window.location.protocol === 'https:' ? '; Secure' : '';
+                    document.cookie = '{SESSION_COOKIE_NAME}=; path=/; max-age=0; SameSite=Lax' + sec;
+                }})();
+                </script>""",
+                unsafe_allow_javascript=True,
+            )
+        except Exception:
+            pass
+        return
+
+    if not is_user_authenticated(st.session_state.get("auth_user")):
+        try:
+            cookie_token = st.context.cookies.get(SESSION_COOKIE_NAME)
+        except Exception:
+            cookie_token = None
+        if cookie_token:
+            restored_user = verify_session_token(cookie_token)
+            if restored_user:
+                st.session_state["auth_user"] = restored_user
+
+    pending_token = st.session_state.pop("_pending_auth_cookie", None)
+    if pending_token:
+        try:
+            token_js = json.dumps(str(pending_token))
+            st.html(
+                f"""<script>
+                (function() {{
+                    var sec = window.location.protocol === 'https:' ? '; Secure' : '';
+                    document.cookie = '{SESSION_COOKIE_NAME}=' + {token_js} + '; path=/; max-age={SESSION_TTL_SECONDS}; SameSite=Lax' + sec;
+                }})();
+                </script>""",
+                unsafe_allow_javascript=True,
+            )
+        except Exception:
+            pass
+
+
 def run_app() -> None:
     """Main application bootstrap — orchestrates auth, sidebar, routing, and footer."""
     # ── Authentication ──────────────────────────────────────────────────────
+    _sync_auth_cookie()
     is_auth_on = auth_is_configured()
     config_issues = validate_runtime_configuration()
 

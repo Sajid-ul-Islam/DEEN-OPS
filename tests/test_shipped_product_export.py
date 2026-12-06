@@ -41,10 +41,10 @@ def sample_orders_df():
                 "Shipping City": "Dhaka",
                 "Order Source": "Online",
             },
-            # Order 2: Completed yesterday (1 product)
+            # Order 2: Shipped yesterday (1 product)
             {
                 "Order ID": 1002,
-                "Order Status": "completed",
+                "Order Status": "wc-shipped",
                 "Item Name": "Silk Attar 12ml",
                 "SKU": "ATR-SLK-12",
                 "Quantity": 3,
@@ -84,6 +84,21 @@ def sample_orders_df():
                 "Full Name (Billing)": "Customer Four",
                 "Phone (Billing)": "01644444444",
                 "Shipping City": "Khulna",
+                "Order Source": "Online",
+            },
+            # Order 5: Completed today (must be excluded from shipped export)
+            {
+                "Order ID": 1005,
+                "Order Status": "completed",
+                "Item Name": "Excluded Completed Cap",
+                "SKU": "CAP-EXC-L",
+                "Quantity": 2,
+                "Item Cost": 350.0,
+                "mod_dt_parsed": "2026-09-12 13:00:00",
+                "dt_parsed": "2026-09-12 09:30:00",
+                "Full Name (Billing)": "Customer Five",
+                "Phone (Billing)": "01755555555",
+                "Shipping City": "Dhaka",
                 "Order Source": "Online",
             },
         ]
@@ -327,13 +342,24 @@ def test_kpi_card_matches_product_wise_export():
             # Shipped Today: Order 2 (single item)
             {
                 "Order ID": 102,
-                "Order Status": "completed",
+                "Order Status": "wc-shipped",
                 "Product Name": "Pajama Black",
                 "SKU": "PAJ-BLK",
                 "Quantity": 3,
                 "Item Cost": 500.0,
                 "dt_parsed": "2026-09-11 18:00:00",
                 "mod_dt_parsed": "2026-09-12 15:00:00",
+            },
+            # Completed Today: Order 4 (excluded from both KPI and export)
+            {
+                "Order ID": 104,
+                "Order Status": "completed",
+                "Product Name": "Excluded Completed Item",
+                "SKU": "EXC-CMP",
+                "Quantity": 2,
+                "Item Cost": 900.0,
+                "dt_parsed": "2026-09-12 11:00:00",
+                "mod_dt_parsed": "2026-09-12 15:30:00",
             },
             # Processing: Order 3 (NOT shipped, should be excluded from both)
             {
@@ -400,13 +426,24 @@ def test_saturday_kpi_card_matches_product_wise_export_with_friday():
             # Friday shipment (off-day)
             {
                 "Order ID": 14946,
-                "Order Status": "completed",
+                "Order Status": "shipped",
                 "Product Name": "Shirt Blue",
                 "SKU": "SHT-BLU",
                 "Quantity": 1,
                 "Item Cost": 1200.0,
                 "dt_parsed": "2026-09-16 22:00:00",
                 "mod_dt_parsed": "2026-09-18 11:30:00",
+            },
+            # Friday completed (must be excluded from both KPI and export)
+            {
+                "Order ID": 14947,
+                "Order Status": "completed",
+                "Product Name": "Excluded Friday Item",
+                "SKU": "EXC-FRI",
+                "Quantity": 1,
+                "Item Cost": 1000.0,
+                "dt_parsed": "2026-09-18 10:00:00",
+                "mod_dt_parsed": "2026-09-18 12:00:00",
             },
             # Saturday shipment
             {
@@ -634,9 +671,16 @@ def test_saturday_counts_friday_and_compares_with_thursday():
             },
             {
                 "Order ID": 13,
-                "Order Status": "completed",
+                "Order Status": "wc-shipped",
                 "dt_parsed": "2026-09-12 10:00:00",
                 "mod_dt_parsed": "2026-09-12 14:00:00",
+            },
+            # Saturday completed (excluded from shipped views)
+            {
+                "Order ID": 14,
+                "Order Status": "completed",
+                "dt_parsed": "2026-09-12 10:30:00",
+                "mod_dt_parsed": "2026-09-12 14:30:00",
             },
         ]
     )

@@ -31,29 +31,6 @@ def spinner(message: str) -> Iterator[None]:
         yield
 
 
-def attach_script_run_context(thread: Any, context: Any = None) -> None:
-    """Attach Streamlit's runtime context when supported by this version."""
-    try:
-        from streamlit.runtime.scriptrunner import add_script_run_ctx
-    except ImportError:
-        try:
-            from streamlit.runtime.scriptrunner_utils import add_script_run_ctx
-        except ImportError:
-            return
-    if context is None:
-        add_script_run_ctx(thread)
-    else:
-        add_script_run_ctx(thread, context)
-
-
-def get_script_run_context() -> Any:
-    try:
-        from streamlit.runtime.scriptrunner import get_script_run_ctx
-    except ImportError:
-        return None
-    return get_script_run_ctx()
-
-
 class _RuntimeAPI:
     """Compatibility surface limited to the runtime features services require."""
 

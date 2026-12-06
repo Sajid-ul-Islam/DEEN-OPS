@@ -15,22 +15,22 @@ def _get_sync_badge_html(sync_time: datetime | None) -> str:
     """
     if sync_time is None:
         return (
-            '<div style="display:inline-flex;align-items:center;gap:6px;'
-            'font-size:0.75rem;color:rgba(255,255,255,0.6);font-weight:500;">'
-            '<span style="width:8px;height:8px;border-radius:50%;background:#ef4444;'
+            '<div role="status" aria-live="polite" style="display:inline-flex;align-items:center;gap:6px;'
+            'font-size:0.75rem;color:#cbd5e1;font-weight:500;font-variant-numeric:tabular-nums;">'
+            '<span aria-hidden="true" style="width:8px;height:8px;border-radius:50%;background:#ef4444;'
             'box-shadow:0 0 6px rgba(239,68,68,0.6);"></span>'
             '<span id="sync-badge-text">Not synced</span></div>'
         )
 
     # Pass the sync timestamp as a data attribute for JS to read
     ts_ms = int(sync_time.timestamp() * 1000) if hasattr(sync_time, "timestamp") else 0
-    return f"""<div style="display:inline-flex;align-items:center;gap:6px;"
+    return f"""<div role="status" aria-live="polite" style="display:inline-flex;align-items:center;gap:6px;"
           data-sync-ts="{ts_ms}" id="sync-badge-container">
-  <span id="sync-badge-dot" style="width:8px;height:8px;border-radius:50%;
+  <span id="sync-badge-dot" aria-hidden="true" style="width:8px;height:8px;border-radius:50%;
         background:#10b981;box-shadow:0 0 6px rgba(16,185,129,0.6);
         transition:background 0.4s ease,box-shadow 0.4s ease;"></span>
-  <span id="sync-badge-text" style="font-size:0.75rem;color:rgba(255,255,255,0.6);
-        font-weight:500;">Synced</span>
+  <span id="sync-badge-text" style="font-size:0.75rem;color:#cbd5e1;
+        font-weight:500;font-variant-numeric:tabular-nums;">Synced</span>
 </div>
 <script>
 (function() {{
@@ -68,10 +68,10 @@ window.__syncInterval = setInterval(updateSync, 1000);
 def get_clock_html():
     """Returns the compact, single-line JavaScript clock HTML string."""
     now_bd = bd_now()
-    return f"""<div style="text-align: right; line-height: 1.5; color: white; font-family: sans-serif;">
-<span id="header-clock-time" style="font-size: 1.05rem; font-weight: 700; letter-spacing: -0.3px;">{now_bd.strftime("%I:%M:%S %p")}</span>
-<span style="color: rgba(255,255,255,0.4); margin: 0 10px; font-weight: 300;">|</span>
-<span id="header-clock-date" style="font-size: 0.9rem; color: rgba(255,255,255,0.8); font-weight: 500;">{now_bd.strftime("%A, %B %d")}</span>
+    return f"""<div aria-live="off" style="text-align: right; line-height: 1.5; color: #f8fafc; font-family: sans-serif;">
+<span id="header-clock-time" style="font-size: 1.05rem; font-weight: 700; letter-spacing: -0.3px; font-variant-numeric: tabular-nums;">{now_bd.strftime("%I:%M:%S %p")}</span>
+<span aria-hidden="true" style="color: rgba(255,255,255,0.45); margin: 0 10px; font-weight: 300;">|</span>
+<span id="header-clock-date" style="font-size: 0.9rem; color: #e2e8f0; font-weight: 500;">{now_bd.strftime("%A, %B %d")}</span>
 </div>
 <script>
 (function() {{

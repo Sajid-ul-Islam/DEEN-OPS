@@ -25,18 +25,22 @@ INCOMING_DIR = os.path.join(DATA_DIR, "incoming")
 RESOURCES_DIR = os.path.join(PROJECT_ROOT, "resources")
 
 # Snapshot file paths
-STOCK_SNAPSHOT_PATH = os.path.join(RESOURCES_DIR, "last_stock.csv")
 SALES_SNAPSHOT_PATH = os.path.join(RESOURCES_DIR, "sales_snapshot.csv")
 METRIC_SNAPSHOT_DIR = os.path.join(RESOURCES_DIR, "metric_snapshots")
 
 # Revenue-recognized WooCommerce statuses. Transitional courier/order states
-# remain operational workload and must not be counted as actual sales.
+# and 'completed' orders must not be rendered as shipped — only orders explicitly
+# marked 'shipped' (or 'wc-shipped') count as shipped.
 SHIPPED_STATUSES = [
     "shipped",
-    "completed",
     "wc-shipped",
-    "wc-completed",
 ]
+
+# Completed statuses excluded from shipped and operational All Orders views.
+COMPLETED_STATUSES = {
+    "completed",
+    "wc-completed",
+}
 
 CANCELLED_STATUSES = {
     "cancelled",

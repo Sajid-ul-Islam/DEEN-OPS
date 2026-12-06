@@ -72,7 +72,7 @@ def test_kpi_card_exchange_sub_number():
                 "Item Cost": 1500.0,
                 "Quantity": 1,
                 "Order Date": "2026-11-09",
-                "Order Status": "completed",
+                "Order Status": "shipped",
                 "Created via": "checkout",
             },
             {
@@ -81,7 +81,7 @@ def test_kpi_card_exchange_sub_number():
                 "Item Cost": 2000.0,
                 "Quantity": 1,
                 "Order Date": "2026-11-09",
-                "Order Status": "completed",
+                "Order Status": "shipped",
                 "Created via": "checkout",
             },
             {
@@ -90,7 +90,7 @@ def test_kpi_card_exchange_sub_number():
                 "Item Cost": 0.0,
                 "Quantity": 1,
                 "Order Date": "2026-11-09",
-                "Order Status": "completed",
+                "Order Status": "shipped",
                 "Created via": "sip_exchange",
                 "_sip_exchange_of": "17839",
             },

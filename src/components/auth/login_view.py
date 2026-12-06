@@ -15,8 +15,15 @@ from src.components.ui.styles import inject_base_styles
 from src.config.settings import get_secret_section
 from src.services.auth.wordpress_auth import (
     authenticate_wordpress_user,
+    create_session_token,
     is_user_authenticated,
 )
+
+
+@st.cache_data(show_spinner=False)
+def _load_logo_b64(path: str, mtime: float) -> str:
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode("utf-8")
 
 
 def render_login_gate() -> None:
@@ -27,16 +34,16 @@ def render_login_gate() -> None:
 
     inject_base_styles()
 
-    # Custom styling for the login card
+    # Theme-aware WCAG 2.2 AA styling for the login card
     st.markdown(
         """
         <style>
         .login-card {
-            background: #ffffff;
+            background: var(--bg-surface, #131926);
             border-radius: 16px;
             padding: 32px 28px;
-            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.08), 0 8px 10px -6px rgba(0, 0, 0, 0.04);
-            border: 1px solid #e5e7eb;
+            box-shadow: var(--card-shadow, 0 10px 25px -5px rgba(0, 0, 0, 0.3));
+            border: 1px solid var(--card-border, rgba(255, 255, 255, 0.14));
             max-width: 440px;
             margin: 40px auto 20px auto;
         }
@@ -44,28 +51,49 @@ def render_login_gate() -> None:
             text-align: center;
             margin-bottom: 24px;
         }
+        .login-logo {
+            width: 72px;
+            height: 72px;
+            border-radius: 14px;
+            object-fit: cover;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+            outline: 1px solid rgba(255, 255, 255, 0.14);
+            outline-offset: -1px;
+        }
         .login-title {
             font-size: 22px;
             font-weight: 800;
-            color: #111827;
+            color: var(--text-main, #f8fafc);
             margin-top: 12px;
             letter-spacing: -0.02em;
+            text-wrap: balance;
         }
         .login-sub {
             font-size: 13px;
-            color: #6b7280;
+            color: var(--text-secondary, #94a3b8);
             margin-top: 4px;
+            text-wrap: pretty;
         }
         .login-badge {
             display: inline-block;
-            background: #ecfdf5;
-            color: #065f46;
+            background: rgba(16, 185, 129, 0.14);
+            color: #34d399;
             font-size: 11px;
             font-weight: 600;
-            padding: 3px 10px;
+            padding: 4px 12px;
             border-radius: 9999px;
-            margin-top: 8px;
-            border: 1px solid #a7f3d0;
+            margin-top: 10px;
+            border: 1px solid rgba(52, 211, 153, 0.35);
+        }
+        html[data-theme="light"] .login-logo,
+        html.light .login-logo {
+            outline-color: rgba(0, 0, 0, 0.1);
+        }
+        html[data-theme="light"] .login-badge,
+        html.light .login-badge {
+            background: #ecfdf5;
+            color: #047857;
+            border-color: #a7f3d0;
         }
         </style>
         """,
@@ -73,31 +101,28 @@ def render_login_gate() -> None:
     )
 
     logo_path = os.path.join("assets", "deen_logo.jpg")
-    logo_html = ""
+    logo_html = '<div style="font-size: 48px;" aria-hidden="true">🛡️</div>'
     if os.path.exists(logo_path):
         try:
-            with open(logo_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-                logo_html = (
-                    f'<img src="data:image/jpeg;base64,{b64}" '
-                    f'style="width: 72px; height: 72px; border-radius: 14px; object-fit: cover; box-shadow: 0 4px 12px rgba(0,0,0,0.12);">'
-                )
+            b64 = _load_logo_b64(logo_path, os.path.getmtime(logo_path))
+            logo_html = (
+                f'<img src="data:image/jpeg;base64,{b64}" '
+                f'alt="DEEN-OPS Logo" class="login-logo">'
+            )
         except Exception:
-            logo_html = '<div style="font-size: 48px;">🛡️</div>'
-    else:
-        logo_html = '<div style="font-size: 48px;">🛡️</div>'
+            pass
 
     _, col_center, _ = st.columns([1, 1.8, 1])
 
     with col_center:
         st.markdown(
             f"""
-            <div class="login-card">
+            <div class="login-card" role="region" aria-label="DEEN-OPS Terminal Sign In">
                 <div class="login-header">
                     {logo_html}
-                    <div class="login-title">DEEN-OPS Terminal</div>
-                    <div class="login-sub">AI-Assisted Operations & Dispatch Workspace</div>
-                    <div class="login-badge">🔐 WordPress & WooCommerce Admin</div>
+                    <h1 class="login-title">DEEN-OPS Terminal</h1>
+                    <div class="login-sub">AI-Assisted Operations &amp; Dispatch Workspace</div>
+                    <div class="login-badge"><span aria-hidden="true">🔐 </span>WordPress &amp; WooCommerce Admin</div>
                 </div>
             </div>
             """,
@@ -109,6 +134,7 @@ def render_login_gate() -> None:
                 "Username or Email",
                 placeholder="e.g. admin or ops@deencommerce.com",
                 key="wp_auth_user_input",
+                autocomplete="username",
                 help="Your WordPress administrator or shop manager username",
             ).strip()
 
@@ -117,6 +143,7 @@ def render_login_gate() -> None:
                 type="password",
                 placeholder="WordPress account or Application Password",
                 key="wp_auth_pass_input",
+                autocomplete="current-password",
                 help="Your WordPress password or generated Application Password",
             ).strip()
 
@@ -137,7 +164,12 @@ def render_login_gate() -> None:
                     )
 
                 if success and auth_user:
-                    st.session_state["auth_user"] = auth_user.to_dict()
+                    user_dict = auth_user.to_dict()
+                    st.session_state["auth_user"] = user_dict
+                    token = create_session_token(user_dict)
+                    if token:
+                        st.session_state["_pending_auth_cookie"] = token
+                    st.session_state.pop("_clear_auth_cookie", None)
                     st.toast(f"✅ Welcome, {auth_user.display_name}!")
                     st.success(f"Authenticated as **{auth_user.display_name}**.")
                     st.rerun()

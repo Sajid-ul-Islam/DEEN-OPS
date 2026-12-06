@@ -55,10 +55,6 @@ class DiscrepancyAuditSummary:
     alerts: list[DiscrepancyAlert] = field(default_factory=list)
     discrepant_order_ids: set[str] = field(default_factory=set)
 
-    @property
-    def has_discrepancies(self) -> bool:
-        return self.discrepancy_count > 0
-
 
 def audit_order_discrepancies(
     orders_df: pd.DataFrame | list[dict[str, Any]],
@@ -320,7 +316,7 @@ def audit_order_discrepancies(
                     wc_status=wc_st,
                     courier_status=courier_st,
                     consignment_id=cid,
-                    recommendation="Mark WooCommerce order Completed to recognize realized revenue and release customer loyalty credit.",
+                    recommendation="Mark WooCommerce order Shipped/Completed to reconcile delivered parcel and update customer records.",
                 )
             )
             continue

@@ -212,3 +212,59 @@ def test_render_login_gate_already_authenticated():
         {"auth_user": {"username": "admin", "auth_method": "test"}},
     ):
         render_login_gate()
+
+
+def test_session_token_roundtrip_and_validation():
+    from src.services.auth.wordpress_auth import (
+        create_session_token,
+        verify_session_token,
+    )
+
+    user_dict = {
+        "username": "ops_admin",
+        "display_name": "Ops Admin",
+        "email": "ops@deencommerce.com",
+        "roles": ["administrator"],
+        "is_admin": True,
+        "auth_method": "configured_admin",
+    }
+
+    with (
+        patch(
+            "src.services.auth.wordpress_auth.get_secret_section",
+            return_value={"cookie_secret": "super-secret-key-123"},
+        ),
+        patch(
+            "src.services.auth.wordpress_auth.get_woocommerce_config",
+            return_value={},
+        ),
+    ):
+        token = create_session_token(user_dict, ttl_seconds=3600)
+        assert token is not None
+        restored = verify_session_token(token)
+        assert restored == user_dict
+
+        # Tampered token is rejected
+        payload_b64, sig_b64 = token.split(".")
+        tampered = f"{payload_b64}.{'A' * len(sig_b64)}"
+        assert verify_session_token(tampered) is None
+
+        # Expired token is rejected
+        with patch("src.services.auth.wordpress_auth.time.time", return_value=1000):
+            expired_token = create_session_token(user_dict, ttl_seconds=60)
+        with patch("src.services.auth.wordpress_auth.time.time", return_value=2000):
+            assert verify_session_token(expired_token) is None
+
+        # Missing secret fails closed
+        with (
+            patch(
+                "src.services.auth.wordpress_auth.get_secret_section",
+                return_value={},
+            ),
+            patch(
+                "src.services.auth.wordpress_auth.get_woocommerce_config",
+                return_value={},
+            ),
+        ):
+            assert create_session_token(user_dict) is None
+            assert verify_session_token(token) is None

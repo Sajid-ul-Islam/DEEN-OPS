@@ -100,7 +100,7 @@ def render_operational_metrics(
         if m_reg_ord > 0
         else ((m_cashback_disc / m_ord) if m_ord > 0 else 0.0)
     )
-    m_bv = m_gross_bv
+    m_bv = m_net_bv
 
     dq_str, dr_str, do_str, db_str = None, None, None, None
     pct_q, pct_r, pct_o, pct_b = None, None, None, None
@@ -139,9 +139,9 @@ def render_operational_metrics(
         co_b = timeline_report.avg_7d_aov
 
         dq = m_qty - co_q
-        dr = m_gross_rev - co_gross
+        dr = m_net_rev - co_gross
         d_o = m_reg_ord - co_o
-        db = m_gross_bv - co_b
+        db = m_net_bv - co_b
 
         cmp_label = "7D Avg"
         suffix = " vs 7D Avg"
@@ -184,32 +184,20 @@ def render_operational_metrics(
             if "Cashback Discount" in c_df.columns
             else 0.0
         )
-        co_gross = (
-            float(c_df["Gross Amount"].sum())
-            if "Gross Amount" in c_df.columns
-            else co_item_r
-        )
+        co_gross = compute_revenue_breakdown(c_df)["net"]
         co_b = (
             (co_gross / co_reg_o)
             if co_reg_o > 0
             else ((co_gross / co_o) if co_o > 0 else 0.0)
         )
 
-        if dashboard_view in {"Last Day Shipped", "Last Day"}:
+        if dashboard_view in {"Last Day Shipped", "Last Day"} or nav_mode == "Prev":
             prefix = ""
             suffix = " vs Today"
             dq = m_qty - co_q
-            dr = m_gross_rev - co_gross
+            dr = m_net_rev - co_gross
             d_o = m_reg_ord - co_reg_o
-            db = m_gross_bv - co_b
-            cmp_label = "Today"
-        elif nav_mode == "Prev":
-            prefix = ""
-            suffix = " vs Today"
-            dq = m_qty - co_q
-            dr = m_gross_rev - co_gross
-            d_o = m_reg_ord - co_reg_o
-            db = m_gross_bv - co_b
+            db = m_net_bv - co_b
             cmp_label = "Today"
         else:
             from src.config.constants import bd_today
@@ -220,9 +208,9 @@ def render_operational_metrics(
             prefix = ""
             suffix = f" vs {prev_abbr}"
             dq = m_qty - co_q
-            dr = m_gross_rev - co_gross
+            dr = m_net_rev - co_gross
             d_o = m_reg_ord - co_reg_o
-            db = m_gross_bv - co_b
+            db = m_net_bv - co_b
             cmp_label = prev_w_day.strftime("%A")
 
         pct_q = ((dq / co_q) * 100) if co_q > 0 else None
@@ -243,9 +231,9 @@ def render_operational_metrics(
     cmp_badge_label = _resolve_cmp_label(c_df, cmp_label, nav_mode, st)
 
     v_qty = f"{m_qty:,.0f}"
-    v_rev = f"TK {m_gross_rev:,.0f}"
+    v_rev = f"TK {m_net_rev:,.0f}"
     v_ord = f"{m_reg_ord:,.0f}"
-    v_bv = f"TK {int(m_gross_bv):,}"
+    v_bv = f"TK {int(m_net_bv):,}"
 
     html_dq = _format_delta_html(
         dq_str, prev_val_str=prev_q_str, pct_val=pct_q, cmp_label=cmp_badge_label
@@ -845,7 +833,7 @@ def render_operational_metrics(
             react_metrics = {
                 "revenue": {
                     "label": l2,
-                    "value": f"{int(m_gross_rev):,}",
+                    "value": f"{int(m_net_rev):,}",
                     "prefix": "৳",
                     "delta": _clean_delta(pct_r, dr_str),
                     "sparkline": [float(x) for x in t_rev_vals] if t_rev_vals else None,
@@ -914,7 +902,7 @@ def render_operational_metrics(
     # Only "Today" views are auto-saved: "Prev" is slot-scoped (a partial
     # slice of the previous day) and Backlog/Offline aren't daily sales —
     # saving those would pollute the daily snapshot file.
-    snap_key = f"{m_gross_rev:.0f}_{m_ord}_{m_qty}"
+    snap_key = f"{m_net_rev:.0f}_{m_ord}_{m_qty}"
     if (
         nav_mode == "Today"
         and st.session_state.get("_last_snap_key") != snap_key
@@ -938,7 +926,7 @@ def render_operational_metrics(
                     }
                 )
         save_shift_snapshot(
-            revenue=float(m_gross_rev),
+            revenue=float(m_net_rev),
             orders=int(m_ord),
             qty=int(m_qty),
             aov=float(m_bv),
@@ -1045,23 +1033,3 @@ def _format_delta_html(
     else:
         prev_snippet = ""
     return f'<div class="metric-delta {cls}">{arrow} {delta_str}{pct_snippet}{prev_snippet}</div>'
-
-
-def _last_day_badge(
-    prev_str: str | None,
-    label: str = "Last Day",
-    color: str = "#64748b",
-) -> str:
-    """Comparison-period absolute-value badge for the dashboard KPI cards.
-
-    Returns raw HTML; the caller embeds it as a ``MetricCard.badge`` fragment.
-    """
-    if not prev_str:
-        return ""
-    return (
-        f'<div style="font-size:0.68rem;font-weight:600;color:{color};'
-        f"background:rgba(100,116,139,0.08);padding:2px 7px;"
-        f"border-radius:4px;margin-top:5px;display:inline-block;"
-        f'letter-spacing:0.02em;">'
-        f"📅 {label}: {prev_str}</div>"
-    )

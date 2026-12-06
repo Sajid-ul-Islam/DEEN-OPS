@@ -47,6 +47,10 @@ def render_orders_ledger_view(
         "order_number": "Order ID",
         "customer": "Customer",
         "customer_name": "Customer",
+        "Customer Name": "Customer",
+        "Full Name (Billing)": "Customer",
+        "Full Name": "Customer",
+        "Billing Name": "Customer",
         "billing_phone": "Phone",
         "Phone (Billing)": "Phone",
         "city": "City",
@@ -56,6 +60,8 @@ def render_orders_ledger_view(
         "Order Status": "Status",
         "item_name": "Product Name",
         "product_name": "Product Name",
+        "Item Name": "Product Name",
+        "Clean_Product": "Product Name",
         "sku": "SKU",
         "quantity": "Quantity",
         "qty": "Quantity",
@@ -321,6 +327,15 @@ def _render_order_wise_table(
         if fc in df.columns:
             agg_funcs[fc] = "first"
 
+    if "Product Name" in df.columns:
+        agg_funcs["Product Name"] = lambda s: ", ".join(
+            dict.fromkeys(
+                v.strip()
+                for v in s.dropna().astype(str)
+                if v.strip() and v.strip().lower() not in {"nan", "none"}
+            )
+        )
+
     # Strictly guard agg_funcs so only columns actually present in df are aggregated
     agg_funcs = {col: func for col, func in agg_funcs.items() if col in df.columns}
 
@@ -377,6 +392,7 @@ def _render_order_wise_table(
             oid_col,
             "Order Date",
             "Customer",
+            "Product Name",
             "Phone",
             "City",
             "Status",

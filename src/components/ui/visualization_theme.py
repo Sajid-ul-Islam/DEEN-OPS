@@ -6,9 +6,10 @@ a single editable style preamble, and a creation date annotation.
 
 from __future__ import annotations
 
-from datetime import datetime
 from typing import Any
 import plotly.graph_objects as go
+
+from src.config.constants import bd_now
 
 # =============================================================================
 # STYLE SETTINGS: Atlassian / MoMAColors "Lupi" palette
@@ -109,7 +110,7 @@ def add_created_at_annotation(
     fig: go.Figure, *, offset_px: int = 65, bottom_margin_px: int = 100
 ) -> go.Figure:
     """Add a 'Chart created: YYYY-MM-DD' annotation to the bottom-right of the chart."""
-    chart_created_at_str = datetime.now().strftime("%Y-%m-%d")
+    chart_created_at_str = bd_now().strftime("%Y-%m-%d")
     current_b = fig.layout.margin.b if fig.layout.margin else 0
     fig.update_layout(margin=dict(b=max(current_b or 0, bottom_margin_px)))
     fig.add_annotation(

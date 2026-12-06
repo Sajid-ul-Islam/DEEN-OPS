@@ -7,7 +7,12 @@ in secrets.toml.
 
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict, dataclass
+import hashlib
+import hmac
+import json
+import time
 from typing import Any, Optional
 
 import requests
@@ -21,6 +26,8 @@ from src.utils.http import request_with_backoff
 from src.utils.logging import log_system_event
 
 DEFAULT_ALLOWED_ROLES = frozenset({"administrator", "shop_manager", "editor", "author"})
+SESSION_COOKIE_NAME = "deen_ops_session"
+SESSION_TTL_SECONDS = 7 * 24 * 60 * 60
 
 
 @dataclass
@@ -48,6 +55,110 @@ def is_user_authenticated(user_data: Any) -> bool:
     if isinstance(user_data, AuthUser):
         return bool(user_data.username and user_data.auth_method)
     return False
+
+
+def _get_session_signing_key() -> bytes | None:
+    """Derive an HMAC-SHA256 signing key from configured secrets, or None if unavailable."""
+    auth_sec = get_secret_section("auth")
+    wc_cfg = get_woocommerce_config(required=False)
+    secret = (
+        (auth_sec or {}).get("cookie_secret")
+        or (wc_cfg or {}).get("consumer_secret")
+        or (auth_sec or {}).get("admin_password")
+        or (auth_sec or {}).get("password")
+    )
+    if not secret:
+        return None
+    return hashlib.sha256(f"deen-ops-session-v1:{secret}".encode("utf-8")).digest()
+
+
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _b64url_decode(val: str) -> bytes:
+    padding = "=" * (-len(val) % 4)
+    return base64.urlsafe_b64decode(val + padding)
+
+
+def create_session_token(
+    user_data: dict[str, Any] | AuthUser,
+    ttl_seconds: int = SESSION_TTL_SECONDS,
+) -> str | None:
+    """Create a signed, expiring session token for browser cookie persistence."""
+    if isinstance(user_data, AuthUser):
+        user_dict = user_data.to_dict()
+    elif isinstance(user_data, dict):
+        user_dict = dict(user_data)
+    else:
+        return None
+
+    if not is_user_authenticated(user_dict):
+        return None
+
+    key = _get_session_signing_key()
+    if key is None:
+        return None
+
+    payload = {
+        "username": str(user_dict["username"]),
+        "display_name": str(user_dict.get("display_name") or user_dict["username"]),
+        "email": str(user_dict.get("email") or ""),
+        "roles": list(user_dict.get("roles") or []),
+        "is_admin": bool(user_dict.get("is_admin", False)),
+        "auth_method": str(user_dict["auth_method"]),
+        "exp": int(time.time()) + max(1, int(ttl_seconds)),
+    }
+    payload_b64 = _b64url_encode(
+        json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    )
+    sig_b64 = _b64url_encode(
+        hmac.new(key, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    )
+    return f"{payload_b64}.{sig_b64}"
+
+
+def verify_session_token(token: str | None) -> dict[str, Any] | None:
+    """Verify a signed session token and return the restored user dict, or None."""
+    if not token or not isinstance(token, str) or "." not in token:
+        return None
+
+    parts = token.strip().split(".")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        return None
+
+    key = _get_session_signing_key()
+    if key is None:
+        return None
+
+    payload_b64, sig_b64 = parts
+    expected_sig = _b64url_encode(
+        hmac.new(key, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    )
+    if not hmac.compare_digest(sig_b64, expected_sig):
+        return None
+
+    try:
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+    if not isinstance(payload, dict):
+        return None
+
+    exp = payload.get("exp")
+    if not isinstance(exp, (int, float)) or exp <= time.time():
+        return None
+
+    user_dict = {
+        "username": payload.get("username", ""),
+        "display_name": payload.get("display_name", ""),
+        "email": payload.get("email", ""),
+        "roles": list(payload.get("roles") or []),
+        "is_admin": bool(payload.get("is_admin", False)),
+        "auth_method": payload.get("auth_method", ""),
+    }
+    return user_dict if is_user_authenticated(user_dict) else None
 
 
 def authenticate_wordpress_user(

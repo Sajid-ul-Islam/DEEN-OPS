@@ -11,6 +11,7 @@ import pandas as pd
 from src.config.constants import (
     ACTIVE_STATUSES,
     CANCELLED_STATUSES,
+    COMPLETED_STATUSES,
     HOLD_WAITING_STATUSES,
     SHIPPED_STATUSES,
     bd_today,
@@ -290,7 +291,8 @@ def filter_all_orders_to_slot(df: pd.DataFrame, nav_mode: str):
         return df
 
     status_lower = df[status_col].astype(str).str.lower().str.strip()
-    df = df[~status_lower.isin(CANCELLED_STATUSES)].copy()
+    excluded_statuses = CANCELLED_STATUSES | COMPLETED_STATUSES
+    df = df[~status_lower.isin(excluded_statuses)].copy()
     if df.empty:
         return df
 
@@ -446,7 +448,7 @@ def filter_all_orders_to_slot(df: pd.DataFrame, nav_mode: str):
 
 
 def filter_actual_sales(df: pd.DataFrame):
-    """Return only revenue-recognized shipped/completed WooCommerce orders."""
+    """Return only shipped WooCommerce orders (excludes completed)."""
     if df is None or df.empty:
         return df
 
@@ -594,6 +596,7 @@ def filter_live_dashboard_view(df: pd.DataFrame, view: str, reference_date=None)
     is_sale = statuses.isin(sale_statuses)
     is_queue = statuses.isin(queue_statuses)
     is_cancelled = statuses.isin(CANCELLED_STATUSES)
+    is_completed = statuses.isin(COMPLETED_STATUSES)
     is_hold_waiting = statuses.isin(hold_waiting_statuses) | statuses.str.contains(
         r"hold|waiting", case=False, na=False
     )
@@ -637,6 +640,7 @@ def filter_live_dashboard_view(df: pd.DataFrame, view: str, reference_date=None)
     elif v == "All Orders":
         mask = (
             ~is_cancelled
+            & ~is_completed
             & ~is_hold_waiting
             & (
                 is_today_created_date
@@ -712,6 +716,7 @@ def compute_live_filter_counts(df: pd.DataFrame, reference_date=None) -> dict[st
     is_sale = statuses.isin(sale_statuses)
     is_queue = statuses.isin(queue_statuses)
     is_cancelled = statuses.isin(CANCELLED_STATUSES)
+    is_completed = statuses.isin(COMPLETED_STATUSES)
     is_hold_waiting = statuses.isin(hold_waiting_statuses) | statuses.str.contains(
         r"hold|waiting", case=False, na=False
     )
@@ -751,6 +756,7 @@ def compute_live_filter_counts(df: pd.DataFrame, reference_date=None) -> dict[st
         "Queue": is_queue & ~is_processing,
         "All Orders": (
             ~is_cancelled
+            & ~is_completed
             & ~is_hold_waiting
             & (
                 is_today_created_date

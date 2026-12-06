@@ -53,13 +53,13 @@ def render_dispatch_export(
 
     st.divider()
     with st.expander(
-        "📦 Daily Shipped & Completed Orders (Product-Wise Export)",
+        "📦 Daily Shipped Orders (Product-Wise Export)",
         expanded=(
             selected_view in {"Today Shipped", "Today", "Last Day Shipped", "Last Day"}
         ),
     ):
         st.caption(
-            "Export product line items for orders shipped or completed on any selected date. "
+            "Export product line items for orders marked shipped on any selected date (excludes completed). "
             "Includes SKU, Quantity, Item Price, and Customer details in styled Excel (.xlsx) and CSV."
         )
 
@@ -143,7 +143,7 @@ def render_dispatch_export(
 
         if filtered_items.empty:
             st.info(
-                f"ℹ️ No shipped or completed items found for **{date_label}** ({source_filter} orders)."
+                f"ℹ️ No shipped items found for **{date_label}** ({source_filter} orders)."
             )
             return
 
@@ -162,7 +162,25 @@ def render_dispatch_export(
             if "Item Name" in export_df.columns
             else "Product Name"
             if "Product Name" in export_df.columns
+            else "Clean_Product"
+            if "Clean_Product" in export_df.columns
             else None
+        )
+        cust_col = next(
+            (
+                c
+                for c in [
+                    "Full Name (Billing)",
+                    "Customer Name",
+                    "Customer",
+                    "Full Name",
+                    "Billing Name",
+                    "name",
+                    "billing_name",
+                ]
+                if c in export_df.columns
+            ),
+            None,
         )
         sku_col = "SKU" if "SKU" in export_df.columns else None
         qty_col = "Quantity" if "Quantity" in export_df.columns else None
@@ -340,7 +358,7 @@ def render_dispatch_export(
             "Order Source": "Source",
             "Shipped Date": "Shipped Date",
             "Order Placed": "Order Placed",
-            "Full Name (Billing)": "Customer",
+            cust_col: "Customer",
             "Phone (Billing)": "Phone",
             "Shipping City": "City",
             "Shipping Address 1": "Address",
@@ -463,6 +481,8 @@ def render_dispatch_export(
                 hide_index=True,
                 column_config={
                     "Order ID": st.column_config.NumberColumn("Order ID", format="%d"),
+                    "Product Name": st.column_config.TextColumn("Product Name"),
+                    "Customer": st.column_config.TextColumn("Customer"),
                     "Quantity": st.column_config.NumberColumn("Qty", format="%d"),
                     "Stock Out Outlet": st.column_config.TextColumn(
                         "Stock Out From",

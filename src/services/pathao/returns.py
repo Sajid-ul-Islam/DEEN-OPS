@@ -235,7 +235,7 @@ def enrich_return_orders_with_pathao(
     )
 
     # Apply back to rows
-    for idx, row in enumerate(orders):
+    for row in orders:
         cid = str(row.get("Consignment ID", "")).strip()
         if cid and cid in pathao_info:
             info = pathao_info[cid]

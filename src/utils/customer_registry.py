@@ -27,7 +27,7 @@ from src.processing.completed_analytics import (
     is_walkin_customer,
 )
 from src.processing.data_processing import safe_coerce_datetime_naive
-from src.utils.customer_registry_full import classify_customer  # noqa: F401,E402
+from src.utils.customer_registry_full import classify_customer
 from src.utils.logging import log_system_event
 from src.utils.text import normalize_phone_number
 

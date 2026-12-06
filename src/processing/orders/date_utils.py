@@ -45,6 +45,18 @@ def safe_coerce_datetime_naive(series: pd.Series) -> pd.Series:
             return series.dt.tz_convert("Asia/Dhaka").dt.tz_localize(None)
         return series
 
+    # Vectorized fast-path for pure string/null Series with no timezone indicators
+    # (the common case for pre-normalized BD-local ISO timestamps).
+    non_null = series.dropna()
+    if not non_null.empty and non_null.map(lambda v: isinstance(v, str)).all():
+        has_tz_marker = non_null.str.contains(
+            r"(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)\s*$", case=False, regex=True, na=False
+        ).any()
+        if not has_tz_marker:
+            parsed = pd.to_datetime(series, errors="coerce")
+            if getattr(parsed.dt, "tz", None) is None:
+                return parsed
+
     # Element-wise coercion handles mixed string/aware/naive series seamlessly
     coerced = series.apply(_coerce_single_timestamp)
     return pd.to_datetime(coerced, errors="coerce")
@@ -60,8 +72,6 @@ def get_previous_working_day(reference_date=None):
     """
     d = reference_date or bd_today()
     if hasattr(d, "date") and callable(d.date):
-        d = d.date()
-    elif isinstance(d, datetime):
         d = d.date()
     candidate = d - timedelta(days=1)
     if candidate.weekday() == 4:  # Friday is weekday 4 in Python
