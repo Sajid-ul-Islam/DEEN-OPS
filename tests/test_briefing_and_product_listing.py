@@ -400,3 +400,142 @@ def test_render_product_listing_tab_smoketest():
         with patch.object(st, "radio", return_value="Live WooCommerce Session"):
             with patch.object(st, "markdown"):
                 render_product_listing_tab()
+
+
+def test_filter_live_orders_and_vectorized_search():
+    """_filter_live_orders excludes cancelled/completed/outlet rows and _vectorized_search matches across columns."""
+    from src.pages.product_listing import (
+        _filter_live_orders,
+        _resolve_listing_meta,
+        _vectorized_search,
+    )
+
+    df = pd.DataFrame(
+        [
+            {
+                "Order ID": "18510",
+                "Order Status": "processing",
+                "Created via": "checkout",
+                "Payment Method Title": "Cash on delivery",
+                "Item Name": "Royal Panjabi",
+                "Order Date": "2026-12-21 10:00:00",
+            },
+            {
+                "Order ID": "18511",
+                "Order Status": "shipped",
+                "Created via": "checkout",
+                "Payment Method Title": "Cash on delivery",
+                "Item Name": "Classic Kurta",
+                "Order Date": "2026-12-21 10:05:00",
+            },
+            {
+                "Order ID": "18512",
+                "Order Status": "cancelled",
+                "Created via": "checkout",
+                "Payment Method Title": "Cash on delivery",
+                "Item Name": "Cancelled Item",
+                "Order Date": "2026-12-21 10:10:00",
+            },
+            {
+                "Order ID": "18513",
+                "Order Status": "completed",
+                "Created via": "checkout",
+                "Payment Method Title": "Cash on delivery",
+                "Item Name": "Completed Item",
+                "Order Date": "2026-12-21 10:15:00",
+            },
+            {
+                "Order ID": "18514",
+                "Order Status": "processing",
+                "Created via": "pos",
+                "Payment Method Title": "Outlet Cash",
+                "Item Name": "POS Item",
+                "Order Date": "2026-12-21 10:20:00",
+            },
+        ]
+    )
+
+    active_online = _filter_live_orders(df, "Active (Queue + Processing)", "Online")
+    assert set(active_online["Order ID"]) == {"18510"}
+
+    shipped_online = _filter_live_orders(df, "Shipped", "Online")
+    assert set(shipped_online["Order ID"]) == {"18511"}
+
+    non_cancelled_online = _filter_live_orders(df, "All Non-Cancelled", "Online")
+    assert set(non_cancelled_online["Order ID"]) == {"18510", "18511"}
+
+    found = _vectorized_search(df, "kurta")
+    assert list(found["Order ID"]) == ["18511"]
+
+    date_val, last_order = _resolve_listing_meta(non_cancelled_online, "Order ID")
+    assert date_val == "21 Dec 2026"
+    assert last_order == "#18511"
+
+
+def test_pathao_bulk_honors_manual_column_overrides():
+    """generate_pathao_bulk_consignments uses explicit mapped column overrides."""
+    from src.processing.sip_outlet_processor import generate_pathao_bulk_consignments
+
+    df = pd.DataFrame(
+        [
+            {
+                "Order ID": "19001",
+                "Item Outlet": "Warehouse",
+                "Custom_Name": "Tariq Hasan",
+                "Custom_Phone": "01711223344",
+                "Custom_Addr": "House 10, Mirpur",
+                "Custom_City": "Dhaka",
+                "Custom_Item": "Winter Jacket",
+                "Custom_SKU": "WJ-01",
+                "Custom_Qty": 2,
+                "Custom_Price": 1200,
+                "Order Total Amount": 2450,
+            }
+        ]
+    )
+
+    out = generate_pathao_bulk_consignments(
+        df=df,
+        order_col="Order ID",
+        target_col="Item Outlet",
+        sku_col="Custom_SKU",
+        name_col="Custom_Name",
+        phone_col="Custom_Phone",
+        address_col="Custom_Addr",
+        city_col="Custom_City",
+        cost_col="Custom_Price",
+        qty_col="Custom_Qty",
+        item_col="Custom_Item",
+    )
+
+    assert len(out) == 1
+    assert out.loc[0, "RecipientName(*)"] == "Tariq Hasan"
+    assert out.loc[0, "RecipientPhone(*)"] == "01711223344"
+    assert "Winter Jacket x2" in out.loc[0, "ItemDesc"]
+    assert int(out.loc[0, "ItemQuantity"]) == 2
+
+
+def test_find_picking_stock_shortages():
+    """_find_picking_stock_shortages flags SKUs exceeding outlet or total stock."""
+    from src.pages.product_listing import _find_picking_stock_shortages
+
+    listing_df = pd.DataFrame(
+        [
+            {"Item Name": "Jacket", "SKU": "WJ-01", "Quantity": 5},
+            {"Item Name": "Panjabi", "SKU": "PJ-02", "Quantity": 2},
+        ]
+    )
+    stock_df = pd.DataFrame(
+        [
+            {"SKU": "wj-01", "Mirpur": 3, "Ecom-Mirpur": 1, "Total": 4},
+            {"SKU": "PJ-02", "Mirpur": 4, "Ecom-Mirpur": 5, "Total": 9},
+        ]
+    )
+
+    mirpur_shortages = _find_picking_stock_shortages(
+        listing_df, stock_df, sku_col="SKU", qty_col="Quantity", outlet_name="Mirpur"
+    )
+    assert len(mirpur_shortages) == 1
+    assert mirpur_shortages[0]["SKU"] == "WJ-01"
+    assert mirpur_shortages[0]["Required"] == 5
+    assert mirpur_shortages[0]["Available"] == 3

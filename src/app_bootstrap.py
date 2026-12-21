@@ -6,6 +6,7 @@ log rotation, and tool registration.
 
 from __future__ import annotations
 
+from contextlib import suppress
 import os
 from typing import Callable, Optional
 
@@ -128,8 +129,6 @@ def _load_sidebar_logo_b64(path: str, mtime: float) -> str:
 
 def _render_sidebar_branding() -> None:
     """Render the DEEN-OPS logo, title, and version badge in the sidebar."""
-    import os
-
     logo_jpg = os.path.join("assets", "deen_logo.jpg")
     logo_img_html = '<div aria-hidden="true" style="font-size: 28px; line-height: 1; filter: drop-shadow(0 0 8px rgba(16, 185, 129, 0.5));">🛡️</div>'
     if os.path.exists(logo_jpg):
@@ -307,7 +306,6 @@ def _render_sidebar_maintenance(is_auth_on: bool, config_issues: list[str]) -> N
             tool_to_wipe = st.selectbox("Select tool", list(registered.keys()))
             if st.button("Reset Tool Now", use_container_width=True, type="primary"):
                 registered[tool_to_wipe]["fn"]()
-                st.session_state.confirm_tool_reset = False
                 st.success("Cleaned!")
                 st.rerun()
 
@@ -507,7 +505,7 @@ def _sync_auth_cookie() -> None:
     )
 
     if st.session_state.pop("_clear_auth_cookie", False):
-        try:
+        with suppress(Exception):
             st.html(
                 f"""<script>
                 (function() {{
@@ -517,15 +515,12 @@ def _sync_auth_cookie() -> None:
                 </script>""",
                 unsafe_allow_javascript=True,
             )
-        except Exception:
-            pass
         return
 
     if not is_user_authenticated(st.session_state.get("auth_user")):
-        try:
+        cookie_token = None
+        with suppress(Exception):
             cookie_token = st.context.cookies.get(SESSION_COOKIE_NAME)
-        except Exception:
-            cookie_token = None
         if cookie_token:
             restored_user = verify_session_token(cookie_token)
             if restored_user:
@@ -533,7 +528,7 @@ def _sync_auth_cookie() -> None:
 
     pending_token = st.session_state.pop("_pending_auth_cookie", None)
     if pending_token:
-        try:
+        with suppress(Exception):
             token_js = json.dumps(str(pending_token))
             st.html(
                 f"""<script>
@@ -544,8 +539,6 @@ def _sync_auth_cookie() -> None:
                 </script>""",
                 unsafe_allow_javascript=True,
             )
-        except Exception:
-            pass
 
 
 def run_app() -> None:

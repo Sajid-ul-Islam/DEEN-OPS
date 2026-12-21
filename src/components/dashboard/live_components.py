@@ -43,8 +43,9 @@ def _compute_live_data_fingerprint(df):
     if not columns:
         return str(len(df))
 
-    summary = f"{len(df)}_{df[columns].astype(str).to_string()}"
-    return hashlib.md5(summary.encode("utf-8")).hexdigest()
+    row_hashes = pd.util.hash_pandas_object(df[columns].astype(str), index=False)
+    digest_payload = f"{len(df)}_{int(row_hashes.sum())}_{int(row_hashes.iloc[0])}_{int(row_hashes.iloc[-1])}"
+    return hashlib.md5(digest_payload.encode("utf-8")).hexdigest()
 
 
 def _check_and_trigger_ui_rerun():
@@ -84,218 +85,6 @@ def _sync_180s():
         _check_and_trigger_ui_rerun()
     except Exception:
         pass
-
-
-def _render_date_range_selector():
-    """Render custom date range picker with clear button.
-
-    Hick's Law: Only shows advanced date filtering when explicitly needed.
-    """
-    today_bd = bd_today()
-    if "live_custom_range" not in st.session_state:
-        st.session_state["live_custom_range"] = (today_bd, today_bd)
-    curr_range = st.session_state.get("live_custom_range", (today_bd, today_bd))
-
-    col1, col2 = st.columns([3, 1])
-
-    with col1:
-        sel_dates = st.date_input(
-            "📅 Date Range",
-            value=curr_range,
-            max_value=today_bd,
-            key="live_date_picker_widget",
-            label_visibility="collapsed",
-            help="Select custom start and end date range to filter orders.",
-        )
-
-        if isinstance(sel_dates, (list, tuple)) and len(sel_dates) == 2:
-            new_r = (sel_dates[0], sel_dates[1])
-            if st.session_state.get("live_custom_range") != new_r:
-                st.session_state["live_custom_range"] = new_r
-                st.session_state["wc_sync_start_date"] = sel_dates[0]
-                st.session_state["wc_sync_end_date"] = sel_dates[1]
-                st.rerun()
-        elif isinstance(sel_dates, (list, tuple)) and len(sel_dates) == 1:
-            new_r = (sel_dates[0], sel_dates[0])
-            if st.session_state.get("live_custom_range") != new_r:
-                st.session_state["live_custom_range"] = new_r
-                st.session_state["wc_sync_start_date"] = sel_dates[0]
-                st.session_state["wc_sync_end_date"] = sel_dates[0]
-                st.rerun()
-
-    with col2:
-        if curr_range and (curr_range[0] != today_bd or curr_range[1] != today_bd):
-            if st.button(
-                "❌ Clear",
-                key="btn_clear_custom_range",
-                type="secondary",
-                use_container_width=True,
-                help="Reset to today's date",
-            ):
-                st.session_state["live_custom_range"] = (today_bd, today_bd)
-                if "wc_sync_start_date" in st.session_state:
-                    del st.session_state["wc_sync_start_date"]
-                if "wc_sync_end_date" in st.session_state:
-                    del st.session_state["wc_sync_end_date"]
-                st.rerun()
-
-
-def _render_operation_mode_selector(nav_mode: str):
-    """Render operation mode pills (Last Day, Active, Queue).
-
-    Hick's Law: Single primary action with clear visual hierarchy using pills.
-    """
-    mode_options = ["Last Day", "Active", "Queue"]
-    mode_icons = {"Last Day": "⏳", "Active": "⚡", "Queue": "📥"}
-    mode_to_state = {"Last Day": "Prev", "Active": "Today", "Queue": "Backlog"}
-    state_to_mode = {v: k for k, v in mode_to_state.items()}
-    current_idx = mode_options.index(state_to_mode.get(nav_mode, "Active"))
-
-    if hasattr(st, "pills"):
-        selected_mode = st.pills(
-            "Op Mode",
-            mode_options,
-            default=mode_options[current_idx],
-            format_func=lambda x: f"{mode_icons.get(x, '')} {x}".strip(),
-            key="banner_op_mode_pills",
-            label_visibility="collapsed",
-        )
-        if not selected_mode:
-            selected_mode = mode_options[current_idx]
-    else:  # Fallback for older Streamlit versions
-        selected_mode = st.radio(
-            "Op Mode",
-            mode_options,
-            index=current_idx,
-            horizontal=True,
-            format_func=lambda x: f"{mode_icons.get(x, '')} {x}".strip(),
-            key="banner_op_mode_radio",
-            label_visibility="collapsed",
-        )
-
-    new_nav = mode_to_state[selected_mode]
-    if new_nav != nav_mode:
-        st.session_state.wc_nav_mode = new_nav
-        st.rerun()
-
-    # compact companion to the Queue filter: the upload button sits in a
-    # small 5.2:1.3 column next to the Queue pill, so it never wins
-    # horizontal space. A single paste target for the manual file.
-    manual_row, manual_reset = st.columns([5.2, 1.3], vertical_alignment="center")
-    with manual_row:
-        if st.button(
-            "📁 Upload Sales File",
-            key="btn_manual_upload",
-            use_container_width=True,
-            help=(
-                "Upload a .csv/.xlsx export of the order list. "
-                "Column detection is automatic — the file's own columns are read "
-                "and the dashboard computes orders / revenue / qty from them."
-            ),
-        ):
-            uploaded = st.file_uploader(
-                "Upload sales file (csv / xlsx)",
-                type=["csv", "xlsx"],
-                key="live_manual_file_uploader",
-                label_visibility="collapsed",
-            )
-            if uploaded is not None:
-                from src.utils.file_io import read_sales_file
-                from src.processing.data_processing import safe_coerce_datetime_naive
-
-                try:
-                    df_up = read_sales_file(uploaded, uploaded.name)
-                    if df_up is not None and not df_up.empty:
-                        if (
-                            "Order Date" in df_up.columns
-                            and "dt_parsed" not in df_up.columns
-                        ):
-                            df_up["dt_parsed"] = safe_coerce_datetime_naive(
-                                df_up["Order Date"]
-                            )
-                        if (
-                            "Order Date Modified" in df_up.columns
-                            and "mod_dt_parsed" not in df_up.columns
-                        ):
-                            df_up["mod_dt_parsed"] = safe_coerce_datetime_naive(
-                                df_up["Order Date Modified"]
-                            )
-                        st.session_state["live_manual_override_df"] = df_up
-                        st.session_state["live_manual_override_name"] = uploaded.name
-                        st.session_state.pop("live_df_standard", None)
-                        st.session_state.pop("live_cmp_standard", None)
-                        st.toast(f"✅ Loaded {uploaded.name} ({len(df_up)} rows)")
-                        st.rerun()
-                except Exception as ex:
-                    st.error(f"⚠️ Failed to read uploaded file: {ex}")
-
-    with manual_reset:
-        if st.button(
-            "✕",
-            key="btn_reset_manual_override",
-            use_container_width=True,
-            help="Discard manual upload and resume live WooCommerce API sync",
-        ):
-            st.session_state.pop("live_manual_override_df", None)
-            st.session_state.pop("live_manual_override_name", None)
-            st.session_state.pop("live_df_standard", None)
-            st.session_state.pop("live_cmp_standard", None)
-            st.toast("⚡ Restored automatic live sync!")
-            st.rerun()
-
-    return selected_mode
-
-
-def _render_order_filter_selector(nav_mode: str):
-    """Render order filter options (All Orders, Shipped, Processing).
-
-    Hick's Law: Progressive disclosure - only shown in 'Today' mode.
-    """
-    if nav_mode != "Today":
-        st.markdown('<div style="height: 38px;"></div>', unsafe_allow_html=True)
-        return
-
-    opts_filter = ["All Orders", "Shipped", "Processing"]
-    filter_icons = {"All Orders": "📦", "Shipped": "🚚", "Processing": "⚙️"}
-    curr_filter = st.session_state.get("live_order_filter", "Shipped")
-    if curr_filter not in opts_filter:
-        curr_filter = "Shipped"
-
-    if hasattr(st, "pills"):
-        sel_filter = st.pills(
-            "Shift View",
-            opts_filter,
-            default=curr_filter,
-            format_func=lambda x: f"{filter_icons.get(x, '')} {x}".strip(),
-            key="live_order_filter_pills",
-            label_visibility="collapsed",
-        )
-    else:
-        sel_filter = st.radio(
-            "Shift View",
-            opts_filter,
-            index=opts_filter.index(curr_filter),
-            horizontal=True,
-            format_func=lambda x: f"{filter_icons.get(x, '')} {x}".strip(),
-            key="live_order_filter_radio",
-            label_visibility="collapsed",
-        )
-
-    if sel_filter and sel_filter != curr_filter:
-        st.session_state.live_order_filter = sel_filter
-        st.rerun()
-
-    # Progressive disclosure: Online Only toggle only appears when Shipped is selected
-    if sel_filter == "Shipped":
-        online_only = st.toggle(
-            "Online Only",
-            value=st.session_state.get("shipped_online_only", False),
-            key="shipped_online_only_toggle",
-            help="Show only online orders (exclude outlet)",
-        )
-        if online_only != st.session_state.get("shipped_online_only", False):
-            st.session_state.shipped_online_only = online_only
-            st.rerun()
 
 
 def _render_refresh_controls(nav_mode: str, load_live_source):
@@ -619,6 +408,6 @@ def filter_by_collection(df: pd.DataFrame | None, collection: str) -> pd.DataFra
 
     mask = [
         classify_product_line(str(n), str(s), str(c)) == target_line
-        for n, s, c in zip(df[name_col], sku_series, cat_series)
+        for n, s, c in zip(df[name_col], sku_series, cat_series, strict=True)
     ]
     return df[mask].copy()

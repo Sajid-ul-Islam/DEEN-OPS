@@ -314,7 +314,7 @@ def _render_sku_report(top):
             if classify_product_line(str(n), str(s), str(c)) == "DEEN Selects"
             else "📦 DEEN Regular"
         )
-        for n, s, c in zip(names, skus, cats)
+        for n, s, c in zip(names, skus, cats, strict=True)
     ]
 
     col_order = [

@@ -45,6 +45,20 @@ def render_dispatch_export(
         else "Yesterday"
     )
 
+    # Sync 7-day timeline selection into export date preset when the user clicks a day
+    timeline_selected = st.session_state.get("dispatch_timeline_7d_selected")
+    if timeline_selected != st.session_state.get("_last_export_timeline_sel"):
+        st.session_state["_last_export_timeline_sel"] = timeline_selected
+        if timeline_selected:
+            sel_d = pd.to_datetime(timeline_selected).date()
+            if sel_d == today_bd:
+                st.session_state["shipped_export_date_preset"] = "Today"
+            elif sel_d == prev_work_bd:
+                st.session_state["shipped_export_date_preset"] = prev_label
+            else:
+                st.session_state["shipped_export_date_preset"] = "Custom Date"
+                st.session_state["shipped_export_custom_range"] = (sel_d, sel_d)
+
     # Determine default date based on selected_view
     if selected_view in {"Last Day Shipped", "Last Day"}:
         default_preset = prev_label
@@ -227,7 +241,7 @@ def render_dispatch_export(
             )
             export_df["Product Line"] = [
                 classify_product_line(str(n), str(s), str(c))
-                for n, s, c in zip(_names, sku_series, _cats)
+                for n, s, c in zip(_names, sku_series, _cats, strict=True)
             ]
         else:
             export_df["Category"] = "Unknown"

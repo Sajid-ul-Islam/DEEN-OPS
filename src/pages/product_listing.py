@@ -15,7 +15,20 @@ import pandas as pd
 import streamlit as st
 
 from src.components.ui.ui_components import render_metric_grid, render_premium_header
-from src.config.constants import bd_now, bd_today
+from src.config.constants import (
+    ACTIVE_STATUSES,
+    CANCELLED_STATUSES,
+    COMPLETED_STATUSES,
+    HOLD_WAITING_STATUSES,
+    SHIPPED_STATUSES,
+    bd_now,
+    bd_today,
+)
+from src.processing.completed_analytics import (
+    filter_online_orders,
+    classify_order_source,
+)
+from src.processing.orders.date_utils import safe_coerce_datetime_naive
 from src.processing.orders.product_aggregator import aggregate_product_listing
 from src.processing.sip_outlet_processor import (
     auto_map_columns,
@@ -129,6 +142,280 @@ def _apply_pastel_colors(
     return styles
 
 
+def _filter_live_orders(
+    df: pd.DataFrame, status_scope: str, source_scope: str
+) -> pd.DataFrame:
+    """Filter live WooCommerce rows by operational status and order source."""
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df
+
+    res = df.copy()
+    if source_scope == "Online":
+        res = filter_online_orders(res)
+    elif source_scope == "Outlet":
+        src_series = res.apply(classify_order_source, axis=1)
+        res = res[src_series == "Outlet"].copy()
+
+    status_col = next(
+        (c for c in ["Order Status", "Status", "order_status"] if c in res.columns),
+        None,
+    )
+    if status_col and not res.empty:
+        st_lower = res[status_col].astype(str).str.lower().str.strip()
+        excluded = {s.lower() for s in CANCELLED_STATUSES} | {
+            s.lower() for s in COMPLETED_STATUSES
+        }
+        if status_scope == "Active (Queue + Processing)":
+            allowed = {s.lower() for s in ACTIVE_STATUSES} | {
+                s.lower() for s in HOLD_WAITING_STATUSES
+            }
+            res = res[st_lower.isin(allowed)].copy()
+        elif status_scope == "Shipped":
+            allowed = {s.lower() for s in SHIPPED_STATUSES}
+            res = res[st_lower.isin(allowed)].copy()
+        else:
+            res = res[~st_lower.isin(excluded)].copy()
+
+    return res
+
+
+def _vectorized_search(df: pd.DataFrame, query: str) -> pd.DataFrame:
+    """Filter a DataFrame by substring match across all columns without row-wise apply."""
+    q = query.strip().lower()
+    if not q or df.empty:
+        return df
+    mask = pd.Series(False, index=df.index)
+    for col in df.columns:
+        mask = mask | df[col].astype(str).str.lower().str.contains(
+            q, regex=False, na=False
+        )
+    return df[mask]
+
+
+def _resolve_listing_meta(df: pd.DataFrame, order_col: str) -> tuple[str, str]:
+    """Resolve (latest_date_str, last_order_display) in BDT for picking list headers."""
+    date_val: Optional[str] = None
+    for c in ["mod_dt_parsed", "dt_parsed", "Order Date", "Date", "date", "created_at"]:
+        if c in df.columns:
+            dt_series = safe_coerce_datetime_naive(df[c]).dropna()
+            if not dt_series.empty:
+                date_val = dt_series.max().strftime("%d %b %Y")
+                break
+            first_valid = df[c].dropna()
+            if not first_valid.empty:
+                date_val = str(first_valid.iloc[-1])[:10]
+                break
+    if not date_val:
+        date_val = bd_today().strftime("%d %b %Y")
+
+    last_order_num = "—"
+    if order_col in df.columns:
+        valid_orders = df.dropna(subset=[order_col])
+        if not valid_orders.empty:
+            num_ids = pd.to_numeric(valid_orders[order_col], errors="coerce")
+            if num_ids.notna().any():
+                last_order_num = str(int(num_ids.max()))
+            else:
+                extracted = pd.to_numeric(
+                    valid_orders[order_col]
+                    .astype(str)
+                    .str.extract(r"(\d+)", expand=False),
+                    errors="coerce",
+                )
+                if extracted.notna().any():
+                    last_order_num = str(
+                        valid_orders.loc[extracted.idxmax(), order_col]
+                    )
+                else:
+                    last_order_num = str(valid_orders[order_col].iloc[-1])
+
+    last_order_display = (
+        f"#{last_order_num}"
+        if (last_order_num != "—" and not str(last_order_num).startswith("#"))
+        else str(last_order_num)
+    )
+    return date_val, last_order_display
+
+
+def _find_picking_stock_shortages(
+    listing_df: pd.DataFrame,
+    stock_df: Optional[pd.DataFrame],
+    *,
+    sku_col: Optional[str],
+    qty_col: str,
+    outlet_name: Optional[str] = None,
+) -> list[dict[str, object]]:
+    """Compare picking list SKU quantities against outlet_stock_df when available."""
+    if (
+        listing_df.empty
+        or stock_df is None
+        or stock_df.empty
+        or not sku_col
+        or sku_col not in listing_df.columns
+        or "SKU" not in stock_df.columns
+    ):
+        return []
+
+    target_stock_col = "Total"
+    if outlet_name and outlet_name not in {"All", "🌐 All Outlets (Global)"}:
+        matched_col = next(
+            (
+                c
+                for c in stock_df.columns
+                if outlet_name.lower() in str(c).lower()
+                or (outlet_name.lower() == "warehouse" and "ecom" in str(c).lower())
+            ),
+            None,
+        )
+        if matched_col:
+            target_stock_col = matched_col
+
+    if target_stock_col not in stock_df.columns:
+        return []
+
+    stock_lookup = (
+        stock_df.assign(_sku_key=stock_df["SKU"].astype(str).str.strip().str.upper())
+        .groupby("_sku_key")[target_stock_col]
+        .sum()
+        .to_dict()
+    )
+
+    shortages: list[dict[str, object]] = []
+    for _, row in listing_df.iterrows():
+        sku_val = str(row.get(sku_col, "")).strip().upper()
+        if (
+            not sku_val
+            or sku_val in {"NAN", "NONE", "N/A"}
+            or sku_val not in stock_lookup
+        ):
+            continue
+        req_qty = int(pd.to_numeric(row.get(qty_col, 0), errors="coerce") or 0)
+        avail_qty = int(pd.to_numeric(stock_lookup[sku_val], errors="coerce") or 0)
+        if req_qty > avail_qty:
+            shortages.append(
+                {
+                    "SKU": sku_val,
+                    "Required": req_qty,
+                    "Available": avail_qty,
+                    "Column": target_stock_col,
+                }
+            )
+    return shortages
+
+
+def _render_picking_list_panel(
+    listing_df: pd.DataFrame,
+    source_df: pd.DataFrame,
+    *,
+    order_col: str,
+    item_col: str,
+    qty_col: str,
+    sku_col: Optional[str],
+    title: str,
+    sheet_name: str,
+    download_label: str,
+    file_prefix: str,
+    show_heading: bool = True,
+    outlet_name: Optional[str] = None,
+) -> None:
+    """Render picking list KPIs, pastel-grouped preview table, and styled Excel download."""
+    if listing_df.empty:
+        return
+
+    tot_units = int(listing_df[qty_col].sum())
+    tot_skus = len(listing_df)
+    unique_orders = (
+        source_df[order_col].nunique()
+        if order_col in source_df.columns
+        else len(source_df)
+    )
+    date_val, last_order_display = _resolve_listing_meta(source_df, order_col)
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("📦 Total Units Required", f"{tot_units:,}")
+    m2.metric("🏷️ Unique SKUs / Products", f"{tot_skus:,}")
+    m3.metric(
+        "🛒 Total Orders",
+        f"{unique_orders:,}"
+        if isinstance(unique_orders, (int, float))
+        else f"{unique_orders}",
+    )
+    m4.metric("📋 Last Order & Date", f"{last_order_display} · {date_val}")
+
+    st.divider()
+
+    shortages = _find_picking_stock_shortages(
+        listing_df,
+        st.session_state.get("outlet_stock_df"),
+        sku_col=sku_col,
+        qty_col=qty_col,
+        outlet_name=outlet_name,
+    )
+    if shortages:
+        preview = ", ".join(
+            f"{s['SKU']} (need {s['Required']}, stock {s['Available']})"
+            for s in shortages[:5]
+        )
+        suffix = f" (+{len(shortages) - 5} more)" if len(shortages) > 5 else ""
+        st.warning(
+            f"⚠️ **Potential Stock Shortage ({len(shortages)} SKU(s)):** {preview}{suffix}"
+        )
+
+    orders_label = (
+        f"{unique_orders:,} Orders"
+        if isinstance(unique_orders, (int, float))
+        else f"{unique_orders}"
+    )
+    summary_row: dict[str, object] = {}
+    if sku_col and sku_col in listing_df.columns:
+        summary_row[item_col] = (
+            f"TOTAL: {orders_label} | Last Order: {last_order_display}"
+        )
+        summary_row[sku_col] = f"Date: {date_val}"
+    else:
+        summary_row[item_col] = (
+            f"TOTAL: {orders_label} | Last Order: {last_order_display} | Date: {date_val}"
+        )
+    summary_row[qty_col] = tot_units
+
+    display_df = pd.concat([listing_df, pd.DataFrame([summary_row])], ignore_index=True)
+    export_col = (
+        item_col
+        if item_col in display_df.columns
+        else (sku_col if sku_col and sku_col in display_df.columns else None)
+    )
+
+    if show_heading:
+        st.markdown(f"### {title}")
+
+    column_cfg = {
+        qty_col: st.column_config.NumberColumn("📦 Total Quantity", format="%d"),
+        item_col: st.column_config.TextColumn("🛍️ Item Name"),
+    }
+    st.dataframe(
+        display_df.style.apply(
+            lambda d: _apply_pastel_colors(d, color_col=export_col),
+            axis=None,
+        ),
+        use_container_width=True,
+        height=min(600, max(300, len(display_df) * 35 + 40)),
+        column_config=column_cfg,
+    )
+
+    excel_styled_bytes = export_to_styled_excel(
+        {sheet_name[:31]: display_df},
+        group_by_col=export_col,
+    )
+    st.download_button(
+        label=download_label,
+        data=excel_styled_bytes,
+        file_name=f"{file_prefix}_{bd_now().strftime('%Y%m%d_%H%M%S')}.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        type="primary",
+        use_container_width=True,
+    )
+
+
 def render_product_listing_tab() -> None:
     """Render the Product Listing & Outlet Dispatch workspace."""
     render_premium_header(
@@ -173,8 +460,28 @@ def _render_dispatch_workflow() -> None:
         if wc_df is None or wc_df.empty:
             wc_df = st.session_state.get("wc_full_df")
         if wc_df is not None and not wc_df.empty:
-            df = wc_df.copy()
-            st.info(f"Loaded **{len(df):,}** order rows from live WooCommerce sync.")
+            c_st, c_src = st.columns(2)
+            with c_st:
+                live_status_scope = st.radio(
+                    "Order Status Scope:",
+                    ["Active (Queue + Processing)", "Shipped", "All Non-Cancelled"],
+                    index=0,
+                    horizontal=True,
+                    key="pl_live_status_scope",
+                )
+            with c_src:
+                live_source_scope = st.radio(
+                    "Order Source:",
+                    ["Online", "Both", "Outlet"],
+                    index=0,
+                    horizontal=True,
+                    key="pl_live_source_scope",
+                )
+            df = _filter_live_orders(wc_df, live_status_scope, live_source_scope)
+            st.info(
+                f"Loaded **{len(df):,}** {live_source_scope.lower()} rows "
+                f"({live_status_scope}) from live WooCommerce sync."
+            )
         else:
             st.warning(
                 "No live order data in memory. Please sync orders or upload a file."
@@ -301,7 +608,10 @@ def _render_dispatch_workflow() -> None:
                 outlets = sub[target_col_name].tolist()
                 items_detail = (
                     " | ".join(
-                        [f"{name} ({out})" for name, out in zip(item_names, outlets)]
+                        [
+                            f"{name} ({out})"
+                            for name, out in zip(item_names, outlets, strict=True)
+                        ]
                     )
                     if item_names
                     else item["summary"]
@@ -351,13 +661,7 @@ def _render_dispatch_workflow() -> None:
             ]
 
         if search_query.strip():
-            q = search_query.strip().lower()
-            mask = (
-                matrix_display_df.astype(str)
-                .apply(lambda row: row.str.lower().str.contains(q, regex=False))
-                .any(axis=1)
-            )
-            matrix_display_df = matrix_display_df[mask]
+            matrix_display_df = _vectorized_search(matrix_display_df, search_query)
 
         st.caption(
             f"Showing **{len(matrix_display_df):,}** of **{len(processed_df):,}** rows"
@@ -378,9 +682,7 @@ def _render_dispatch_workflow() -> None:
         c_pick_out = st.columns([2])[0]
         with c_pick_out:
             listing_outlet_options = (
-                ["Warehouse"]
-                + [o for o in outlet_counts.keys() if o != "Warehouse"]
-                + ["All"]
+                ["Warehouse"] + [o for o in outlet_counts if o != "Warehouse"] + ["All"]
             )
             selected_listing_outlet = st.selectbox(
                 "Select Outlet for Product Listing:",
@@ -424,128 +726,19 @@ def _render_dispatch_workflow() -> None:
                     if pl_qty_col and pl_qty_col in outlet_listing_df.columns
                     else "__qty_placeholder__"
                 )
-                tot_units = int(outlet_listing_df[qty_sum_col].sum())
-                tot_skus = len(outlet_listing_df)
-                unique_orders = (
-                    filtered_raw[order_col].nunique()
-                    if order_col in filtered_raw
-                    else len(filtered_raw)
-                )
-
-                # Resolve Date from order data
-                date_val = None
-                for c in ["Order Date", "Date", "date", "created_at"]:
-                    if c in filtered_raw.columns:
-                        dt_series = pd.to_datetime(
-                            filtered_raw[c], errors="coerce"
-                        ).dropna()
-                        if not dt_series.empty:
-                            date_val = dt_series.max().strftime("%d %b %Y")
-                        else:
-                            first_valid = filtered_raw[c].dropna()
-                            if not first_valid.empty:
-                                date_val = str(first_valid.iloc[-1])[:10]
-                        break
-                if not date_val:
-                    date_val = bd_today().strftime("%d %b %Y")
-
-                # Resolve Last Order Number
-                last_order_num = "—"
-                if order_col in filtered_raw.columns:
-                    valid_orders = filtered_raw.dropna(subset=[order_col])
-                    if not valid_orders.empty:
-                        try:
-                            num_ids = pd.to_numeric(
-                                valid_orders[order_col], errors="coerce"
-                            )
-                            if num_ids.notna().any():
-                                last_order_num = str(int(num_ids.max()))
-                            else:
-                                last_order_num = str(valid_orders[order_col].iloc[-1])
-                        except Exception:
-                            last_order_num = str(valid_orders[order_col].iloc[-1])
-
-                last_order_display = (
-                    f"#{last_order_num}"
-                    if (
-                        last_order_num != "—"
-                        and not str(last_order_num).startswith("#")
-                    )
-                    else str(last_order_num)
-                )
-
-                # 4 KPI Metrics
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("📦 Total Required Units", f"{tot_units:,}")
-                m2.metric("🏷️ Unique SKUs / Products", f"{tot_skus:,}")
-                m3.metric(
-                    "🛒 Total Orders",
-                    f"{unique_orders:,}"
-                    if isinstance(unique_orders, (int, float))
-                    else f"{unique_orders}",
-                )
-                m4.metric("📋 Last Order & Date", f"{last_order_display} · {date_val}")
-
-                st.divider()
-
-                # Construct summary last row
-                orders_label = (
-                    f"{unique_orders:,} Orders"
-                    if isinstance(unique_orders, (int, float))
-                    else f"{unique_orders}"
-                )
-                summary_row = {}
-                if pl_sku_col and pl_sku_col in outlet_listing_df.columns:
-                    summary_row[pl_item_col] = (
-                        f"TOTAL: {orders_label} | Last Order: {last_order_display}"
-                    )
-                    summary_row[pl_sku_col] = f"Date: {date_val}"
-                else:
-                    summary_row[pl_item_col] = (
-                        f"TOTAL: {orders_label} | Last Order: {last_order_display} | Date: {date_val}"
-                    )
-                summary_row[qty_sum_col] = tot_units
-
-                wh_display_df = pd.concat(
-                    [outlet_listing_df, pd.DataFrame([summary_row])], ignore_index=True
-                )
-
-                export_col = (
-                    pl_item_col
-                    if pl_item_col in wh_display_df.columns
-                    else (pl_sku_col if pl_sku_col else None)
-                )
-
-                st.markdown(f"### 📋 Picking List — {selected_listing_outlet}")
-                column_cfg = {
-                    qty_sum_col: st.column_config.NumberColumn(
-                        "📦 Total Quantity", format="%d"
-                    ),
-                    pl_item_col: st.column_config.TextColumn("🛍️ Item Name"),
-                }
-                st.dataframe(
-                    wh_display_df.style.apply(
-                        lambda d: _apply_pastel_colors(d, color_col=export_col),
-                        axis=None,
-                    ),
-                    use_container_width=True,
-                    height=min(600, max(300, len(wh_display_df) * 35 + 40)),
-                    column_config=column_cfg,
-                )
-
-                # Export to styled Excel
-                excel_styled_bytes = export_to_styled_excel(
-                    {f"{selected_listing_outlet} Picking List": wh_display_df},
-                    group_by_col=export_col,
-                )
-
-                st.download_button(
-                    label=f"📥 Download Styled {selected_listing_outlet} Product Listing (Excel)",
-                    data=excel_styled_bytes,
-                    file_name=f"{selected_listing_outlet.lower().replace(' ', '_')}_picking_list_{bd_now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    type="primary",
-                    use_container_width=True,
+                _render_picking_list_panel(
+                    outlet_listing_df,
+                    filtered_raw,
+                    order_col=order_col,
+                    item_col=pl_item_col,
+                    qty_col=qty_sum_col,
+                    sku_col=pl_sku_col,
+                    title=f"📋 Picking List — {selected_listing_outlet}",
+                    sheet_name=f"{selected_listing_outlet} Picking List",
+                    download_label=f"📥 Download Styled {selected_listing_outlet} Product Listing (Excel)",
+                    file_prefix=f"{selected_listing_outlet.lower().replace(' ', '_')}_picking_list",
+                    show_heading=True,
+                    outlet_name=selected_listing_outlet,
                 )
 
     with tab_global_listing:
@@ -595,130 +788,19 @@ def _render_dispatch_workflow() -> None:
             if g_merged_df.empty:
                 st.warning("No records available to aggregate.")
             else:
-                tot_units = int(g_merged_df[effective_qty_col].sum())
-                tot_skus = len(g_merged_df)
-                unique_orders = (
-                    g_filtered_df[order_col].nunique()
-                    if order_col in g_filtered_df
-                    else len(g_filtered_df)
-                )
-
-                # Resolve Date
-                date_val = None
-                for c in ["Order Date", "Date", "date", "created_at"]:
-                    if c in g_filtered_df.columns:
-                        dt_series = pd.to_datetime(
-                            g_filtered_df[c], errors="coerce"
-                        ).dropna()
-                        if not dt_series.empty:
-                            date_val = dt_series.max().strftime("%d %b %Y")
-                        else:
-                            first_valid = g_filtered_df[c].dropna()
-                            if not first_valid.empty:
-                                date_val = str(first_valid.iloc[-1])[:10]
-                        break
-                if not date_val:
-                    date_val = bd_today().strftime("%d %b %Y")
-
-                # Resolve Last Order Number
-                last_order_num = "—"
-                if order_col in g_filtered_df.columns:
-                    valid_orders = g_filtered_df.dropna(subset=[order_col])
-                    if not valid_orders.empty:
-                        try:
-                            num_ids = pd.to_numeric(
-                                valid_orders[order_col], errors="coerce"
-                            )
-                            if num_ids.notna().any():
-                                last_order_num = str(int(num_ids.max()))
-                            else:
-                                last_order_num = str(valid_orders[order_col].iloc[-1])
-                        except Exception:
-                            last_order_num = str(valid_orders[order_col].iloc[-1])
-
-                last_order_display = (
-                    f"#{last_order_num}"
-                    if (
-                        last_order_num != "—"
-                        and not str(last_order_num).startswith("#")
-                    )
-                    else str(last_order_num)
-                )
-
-                gm1, gm2, gm3, gm4 = st.columns(4)
-                gm1.metric("📦 Total Units Required", f"{tot_units:,}")
-                gm2.metric("🏷️ Unique SKUs / Products", f"{tot_skus:,}")
-                gm3.metric(
-                    "🛒 Total Orders",
-                    f"{unique_orders:,}"
-                    if isinstance(unique_orders, (int, float))
-                    else f"{unique_orders}",
-                )
-                gm4.metric("📋 Last Order & Date", f"{last_order_display} · {date_val}")
-
-                st.divider()
-
-                # Construct summary last row
-                orders_label = (
-                    f"{unique_orders:,} Orders"
-                    if isinstance(unique_orders, (int, float))
-                    else f"{unique_orders}"
-                )
-                summary_row = {}
-                if g_sku_col and g_sku_col in g_merged_df.columns:
-                    summary_row[g_item_col] = (
-                        f"TOTAL: {orders_label} | Last Order: {last_order_display}"
-                    )
-                    summary_row[g_sku_col] = f"Date: {date_val}"
-                else:
-                    summary_row[g_item_col] = (
-                        f"TOTAL: {orders_label} | Last Order: {last_order_display} | Date: {date_val}"
-                    )
-                summary_row[effective_qty_col] = tot_units
-
-                g_display_df = pd.concat(
-                    [g_merged_df, pd.DataFrame([summary_row])], ignore_index=True
-                )
-
-                export_col = (
-                    g_item_col
-                    if g_item_col in g_display_df.columns
-                    else (
-                        g_sku_col
-                        if g_sku_col and g_sku_col in g_display_df.columns
-                        else None
-                    )
-                )
-
-                col_cfg = {
-                    effective_qty_col: st.column_config.NumberColumn(
-                        "📦 Total Quantity", format="%d"
-                    ),
-                    g_item_col: st.column_config.TextColumn("🛍️ Item Name"),
-                }
-                st.dataframe(
-                    g_display_df.style.apply(
-                        lambda d: _apply_pastel_colors(d, color_col=export_col),
-                        axis=None,
-                    ),
-                    use_container_width=True,
-                    height=min(600, max(300, len(g_display_df) * 35 + 40)),
-                    column_config=col_cfg,
-                )
-
-                # Export to styled Excel
-                excel_styled_bytes = export_to_styled_excel(
-                    {"Global Product Listing": g_display_df},
-                    group_by_col=export_col,
-                )
-
-                st.download_button(
-                    label="📥 Download Styled Global Product Listing (Excel)",
-                    data=excel_styled_bytes,
-                    file_name=f"global_product_listing_{bd_now().strftime('%Y%m%d_%H%M%S')}.xlsx",
-                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    type="primary",
-                    use_container_width=True,
+                _render_picking_list_panel(
+                    g_merged_df,
+                    g_filtered_df,
+                    order_col=order_col,
+                    item_col=g_item_col,
+                    qty_col=effective_qty_col,
+                    sku_col=g_sku_col,
+                    title="Global Product Listing",
+                    sheet_name="Global Product Listing",
+                    download_label="📥 Download Styled Global Product Listing (Excel)",
+                    file_prefix="global_product_listing",
+                    show_heading=False,
+                    outlet_name=selected_g_outlet,
                 )
 
     with tab_pathao:
@@ -758,6 +840,13 @@ def _render_dispatch_workflow() -> None:
             sip_col=sip_col if sip_col else "SIP",
             target_col=target_col_name,
             sku_col=mapping.get("sku"),
+            name_col=mapping.get("name"),
+            phone_col=mapping.get("phone"),
+            address_col=mapping.get("address"),
+            city_col=mapping.get("city"),
+            cost_col=mapping.get("cost"),
+            qty_col=mapping.get("qty"),
+            item_col=mapping.get("item"),
         )
 
         if pathao_df.empty:
@@ -815,13 +904,7 @@ def _render_dispatch_workflow() -> None:
                 p_display = p_display[p_display["WarehouseOutlet"] == selected_p_outlet]
 
             if p_search_q.strip():
-                pq = p_search_q.strip().lower()
-                p_mask = (
-                    p_display.astype(str)
-                    .apply(lambda row: row.str.lower().str.contains(pq, regex=False))
-                    .any(axis=1)
-                )
-                p_display = p_display[p_mask]
+                p_display = _vectorized_search(p_display, p_search_q)
 
             st.caption(
                 f"Showing **{len(p_display):,}** of **{len(pathao_df):,}** consignments"

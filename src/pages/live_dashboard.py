@@ -54,29 +54,37 @@ def _get_dashboard_source(fallback=None, online_only: bool = True):
             return filter_online_orders(manual)
         return manual
 
-    frames = [
-        frame
-        for frame in (
-            st.session_state.get("wc_curr_df"),
-            st.session_state.get("wc_prev_df"),
-            st.session_state.get("wc_backlog_df"),
-            st.session_state.get("wc_full_df"),
-        )
-        if frame is not None and not frame.empty
-    ]
-    if not frames:
-        res = fallback
+    full_df = st.session_state.get("wc_full_df")
+    if full_df is not None and not full_df.empty:
+        res = full_df.copy()
     else:
-        combined = pd.concat(frames, ignore_index=True)
-        try:
-            res = combined.drop_duplicates()
-        except TypeError:
-            subset = [
-                c
-                for c in ["Order ID", "Line Item ID", "Line Item Index", "Product Name"]
-                if c in combined.columns
-            ]
-            res = combined.drop_duplicates(subset=subset) if subset else combined
+        frames = [
+            frame
+            for frame in (
+                st.session_state.get("wc_curr_df"),
+                st.session_state.get("wc_prev_df"),
+                st.session_state.get("wc_backlog_df"),
+            )
+            if frame is not None and not frame.empty
+        ]
+        if not frames:
+            res = fallback
+        else:
+            combined = pd.concat(frames, ignore_index=True)
+            try:
+                res = combined.drop_duplicates()
+            except TypeError:
+                subset = [
+                    c
+                    for c in [
+                        "Order ID",
+                        "Line Item ID",
+                        "Line Item Index",
+                        "Product Name",
+                    ]
+                    if c in combined.columns
+                ]
+                res = combined.drop_duplicates(subset=subset) if subset else combined
 
     if res is not None and not res.empty:
         from src.processing.data_processing import safe_coerce_datetime_naive
@@ -548,7 +556,7 @@ def render_live_tab():
     st.session_state.wc_nav_mode = nav_state
     st.session_state.live_order_filter = order_state
     today = bd_today()
-    st.session_state["live_custom_range"] = (today, today)
+    st.session_state.setdefault("live_custom_range", (today, today))
 
     if "wc_nav_mode" not in st.session_state:
         st.session_state.wc_nav_mode = "Today"

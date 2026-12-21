@@ -198,11 +198,20 @@ def filter_shipped_by_slot(
         dt_v = pd.to_datetime(val)
         return dt_v.tz_localize(None) if getattr(dt_v, "tz", None) is not None else dt_v
 
-    mod_col = None
-    if "mod_dt_parsed" in shipped_df.columns:
-        mod_col = "mod_dt_parsed"
-    elif "Order Date Modified" in shipped_df.columns:
-        mod_col = "Order Date Modified"
+    # Coalesce authoritative shipped timestamps in priority order
+    # (matches timeline_7d._SHIPPED_DATE_PRIORITY_COLS), falling back to dt_create only when null.
+    dt_mod = pd.Series(pd.NaT, index=shipped_df.index, dtype="datetime64[ns]")
+    for col in (
+        "mod_dt_parsed",
+        "Order Date Modified",
+        "date_modified",
+        "date_modified_gmt",
+        "Date Completed",
+        "date_completed",
+        "date_completed_gmt",
+    ):
+        if col in shipped_df.columns:
+            dt_mod = dt_mod.fillna(_safe_tz_naive(shipped_df[col]))
 
     date_col = (
         "dt_parsed"
@@ -211,20 +220,12 @@ def filter_shipped_by_slot(
         if "Order Date" in shipped_df.columns
         else None
     )
-
-    dt_mod = (
-        _safe_tz_naive(shipped_df[mod_col])
-        if mod_col
-        else pd.Series(pd.NaT, index=shipped_df.index)
-    )
     dt_create = (
         _safe_tz_naive(shipped_df[date_col])
         if date_col
         else pd.Series(pd.NaT, index=shipped_df.index)
     )
 
-    # mod_dt is the authoritative "when was it shipped" signal.
-    # Fall back to dt_create only when mod_dt is null.
     dt_effective = dt_mod.fillna(dt_create)
 
     today_bd = _get_bd_today()

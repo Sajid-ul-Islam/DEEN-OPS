@@ -661,6 +661,13 @@ def generate_pathao_bulk_consignments(
     sip_col: str = "SIP",
     target_col: str = "Item Outlet",
     sku_col: Optional[str] = "SKU",
+    name_col: Optional[str] = None,
+    phone_col: Optional[str] = None,
+    address_col: Optional[str] = None,
+    city_col: Optional[str] = None,
+    cost_col: Optional[str] = None,
+    qty_col: Optional[str] = None,
+    item_col: Optional[str] = None,
 ) -> pd.DataFrame:
     """Generate Pathao Bulk Upload format from orders with SIP item-wise outlets.
 
@@ -697,27 +704,47 @@ def generate_pathao_bulk_consignments(
     )
     consignments: List[Dict[str, Any]] = []
 
-    # Detect address and city columns
-    name_col = (
-        "Full Name (Shipping)"
-        if "Full Name (Shipping)" in processed_df.columns
-        else "Name"
+    def _pick_col(explicit: Optional[str], role: str, fallback: str) -> str:
+        if explicit and explicit in processed_df.columns:
+            return explicit
+        for cand in SIP_COLUMN_CANDIDATES.get(role, ()):
+            if cand in processed_df.columns:
+                return cand
+        return fallback
+
+    # Detect address, city, and item columns (honoring explicit overrides first)
+    name_col = _pick_col(name_col, "name", "Name")
+    phone_col = _pick_col(phone_col, "phone", "Phone")
+    addr_col = _pick_col(address_col, "address", "Address")
+    city_col = _pick_col(city_col, "city", "City")
+    cost_col = (
+        cost_col
+        if cost_col and cost_col in processed_df.columns
+        else next(
+            (
+                c
+                for c in SIP_COLUMN_CANDIDATES.get("cost", ())
+                if c in processed_df.columns
+            ),
+            None,
+        )
     )
-    phone_col = (
-        "Phone (Shipping)" if "Phone (Shipping)" in processed_df.columns else "Phone"
+    qty_col = (
+        qty_col
+        if qty_col and qty_col in processed_df.columns
+        else next(
+            (
+                c
+                for c in SIP_COLUMN_CANDIDATES.get("qty", ())
+                if c in processed_df.columns
+            ),
+            None,
+        )
     )
-    addr_col = (
-        "Address 1&2 (Shipping)"
-        if "Address 1&2 (Shipping)" in processed_df.columns
-        else "Address"
-    )
-    city_col = (
-        "City (Shipping)" if "City (Shipping)" in processed_df.columns else "City"
-    )
-    cost_col = "Item Cost" if "Item Cost" in processed_df.columns else None
-    qty_col = "Quantity" if "Quantity" in processed_df.columns else None
-    item_col = (
-        "Item Name" if "Item Name" in processed_df.columns else processed_df.columns[1]
+    item_col = _pick_col(
+        item_col,
+        "item",
+        processed_df.columns[1] if len(processed_df.columns) > 1 else actual_order_col,
     )
 
     for order_id, order_group in processed_df.groupby(actual_order_col, sort=False):
@@ -737,10 +764,7 @@ def generate_pathao_bulk_consignments(
         city_val = (
             str(first_row.get(city_col, "")).strip() if city_col in first_row else ""
         )
-        if city_val.lower() in ("", "nan"):
-            city_val = ""
-        else:
-            city_val = city_val.title()
+        city_val = "" if city_val.lower() in ("", "nan") else city_val.title()
 
         # Resolve the effective SKU column for ItemDesc annotation
         eff_sku_col: Optional[str] = None
