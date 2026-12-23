@@ -541,10 +541,14 @@ def render_dispatch_export(
                 'letter-spacing:.05em;text-transform:uppercase;">Share</td>'
                 "</tr>"
             )
-            # Data rows
+            # Data rows (theme-aware CSS tokens for light & dark mode)
             _rows_html = ""
             for _i, _row in _subcat_summary.iterrows():
-                _bg = "#f9fafb" if _i % 2 == 0 else "#ffffff"
+                _bg = (
+                    "var(--bg-subtle, rgba(148,163,184,0.06))"
+                    if _i % 2 == 0
+                    else "var(--bg-surface, transparent)"
+                )
                 _units = int(_row["Units Sold"])
                 _amt = float(_row["Sales Amount (৳)"])
                 _share_str = str(_row["Share (%)"])
@@ -555,32 +559,32 @@ def render_dispatch_export(
                 _bar_w = max(2, min(100, round(_share_val)))
                 _rows_html += (
                     f'<tr style="background:{_bg};">'
-                    f'<td style="padding:9px 14px;color:#374151;font-size:13px;border-bottom:1px solid #f0f0f0;">{_row["Category"]}</td>'
-                    f'<td style="padding:9px 14px;color:#6b7280;font-size:13px;border-bottom:1px solid #f0f0f0;">{_row["Sub-Category"]}</td>'
-                    f'<td style="padding:9px 14px;text-align:right;font-weight:600;color:#1d4ed8;font-size:13px;border-bottom:1px solid #f0f0f0;">{_units:,}</td>'
-                    f'<td style="padding:9px 14px;text-align:right;font-weight:600;color:#065f46;font-size:13px;border-bottom:1px solid #f0f0f0;">৳ {_amt:,.0f}</td>'
-                    f'<td style="padding:9px 14px;border-bottom:1px solid #f0f0f0;">'
+                    f'<td style="padding:9px 14px;color:var(--text-main, #e2e8f0);font-size:13px;border-bottom:1px solid var(--card-border, rgba(148,163,184,0.16));">{_row["Category"]}</td>'
+                    f'<td style="padding:9px 14px;color:var(--text-secondary, #94a3b8);font-size:13px;border-bottom:1px solid var(--card-border, rgba(148,163,184,0.16));">{_row["Sub-Category"]}</td>'
+                    f'<td style="padding:9px 14px;text-align:right;font-weight:600;color:var(--primary-text, #60a5fa);font-size:13px;border-bottom:1px solid var(--card-border, rgba(148,163,184,0.16));">{_units:,}</td>'
+                    f'<td style="padding:9px 14px;text-align:right;font-weight:600;color:#10b981;font-size:13px;border-bottom:1px solid var(--card-border, rgba(148,163,184,0.16));">৳ {_amt:,.0f}</td>'
+                    f'<td style="padding:9px 14px;border-bottom:1px solid var(--card-border, rgba(148,163,184,0.16));">'
                     f'<div style="display:flex;align-items:center;gap:6px;">'
-                    f'<div style="flex:1;background:#e5e7eb;border-radius:4px;height:6px;">'
-                    f'<div style="width:{_bar_w}%;background:linear-gradient(90deg,#6366f1,#8b5cf6);border-radius:4px;height:6px;"></div>'
+                    f'<div style="flex:1;background:var(--card-border, rgba(148,163,184,0.22));border-radius:4px;height:6px;">'
+                    f'<div style="width:{_bar_w}%;background:#6366f1;border-radius:4px;height:6px;"></div>'
                     f"</div>"
-                    f'<span style="font-size:12px;color:#6b7280;min-width:36px;text-align:right;">{_share_str}</span>'
+                    f'<span style="font-size:12px;color:var(--text-secondary, #94a3b8);min-width:36px;text-align:right;">{_share_str}</span>'
                     f"</div></td></tr>"
                 )
             # Total row — plain tr/td so Streamlit renders it
             _total_row_html = (
-                '<tr style="background:linear-gradient(135deg,#fef3c7 0%,#fde68a 100%);'
+                '<tr style="background:rgba(245, 158, 11, 0.14);'
                 'border-top:2px solid #f59e0b;">'
-                '<td style="padding:12px 14px;font-weight:700;color:#92400e;font-size:13px;'
-                'letter-spacing:.02em;" colspan="2">🏆 GRAND TOTAL</td>'
-                f'<td style="padding:12px 14px;text-align:right;font-weight:800;color:#92400e;font-size:14px;">{_sc_total_units:,}</td>'
-                f'<td style="padding:12px 14px;text-align:right;font-weight:800;color:#065f46;font-size:14px;">৳ {_sc_total_amt:,.0f}</td>'
-                '<td style="padding:12px 14px;font-weight:700;color:#92400e;font-size:13px;">100%</td>'
+                '<td style="padding:12px 14px;font-weight:700;color:var(--text-main, #f8fafc);font-size:13px;'
+                'letter-spacing:.02em;" colspan="2">Grand total</td>'
+                f'<td style="padding:12px 14px;text-align:right;font-weight:800;color:var(--text-main, #f8fafc);font-size:14px;">{_sc_total_units:,}</td>'
+                f'<td style="padding:12px 14px;text-align:right;font-weight:800;color:#10b981;font-size:14px;">৳ {_sc_total_amt:,.0f}</td>'
+                '<td style="padding:12px 14px;font-weight:700;color:var(--text-main, #f8fafc);font-size:13px;">100%</td>'
                 "</tr>"
             )
             _table_html = (
-                '<div style="border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;'
-                'box-shadow:0 1px 4px rgba(0,0,0,.06);margin-top:8px;">'
+                '<div style="border:1px solid var(--card-border, rgba(148,163,184,0.2));border-radius:12px;overflow:hidden;'
+                'box-shadow:0 1px 3px rgba(0,0,0,.1);margin-top:8px;">'
                 '<table style="border-collapse:collapse;width:100%;font-family:Inter,sans-serif;">'
                 f"{_hdr}{_rows_html}{_total_row_html}"
                 "</table></div>"

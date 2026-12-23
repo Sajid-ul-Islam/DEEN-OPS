@@ -426,8 +426,8 @@ def render_product_listing_tab() -> None:
 
     tab_stock, tab_dispatch = st.tabs(
         [
-            "🏬 Warehouse & Outlet Stock Matrix",
-            "🚚 Order Dispatch & Picking Lists",
+            "Warehouse & Outlet Stock Matrix",
+            "Order Dispatch & Picking Lists",
         ]
     )
 
@@ -633,10 +633,10 @@ def _render_dispatch_workflow() -> None:
     # 7. Multi-View Tabs
     tab_full, tab_wh_listing, tab_global_listing, tab_pathao = st.tabs(
         [
-            "📋 Outlets & Fulfillment Matrix",
-            "🏭 Outlet-Wise Picking List",
-            "📦 Global Product Listing",
-            "🚚 Pathao Bulk Consignments",
+            "Outlets & Fulfillment Matrix",
+            "Outlet-Wise Picking List",
+            "Global Product Listing",
+            "Pathao Bulk Consignments",
         ]
     )
 
@@ -670,11 +670,12 @@ def _render_dispatch_workflow() -> None:
 
         excel_bytes = to_excel_bytes(processed_df, sheet_name="Order_Item_Outlets")
         st.download_button(
-            label=f"📥 Download Enriched Excel with '{target_col_name}'",
+            label=f"Download Enriched Excel with '{target_col_name}'",
+            icon=":material/download:",
             data=excel_bytes,
             file_name="orders_with_item_outlets.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            type="primary",
+            type="secondary",
             use_container_width=True,
         )
 
@@ -916,7 +917,8 @@ def _render_dispatch_workflow() -> None:
             with c_d1:
                 pathao_excel_bytes = to_excel_bytes(pathao_df, sheet_name="Pathao_Bulk")
                 st.download_button(
-                    label="📥 Download Pathao Bulk Upload (.xlsx)",
+                    label="Download Pathao Bulk Upload (.xlsx)",
+                    icon=":material/download:",
                     data=pathao_excel_bytes,
                     file_name=f"pathao_bulk_upload_{bd_now().strftime('%Y%m%d_%H%M%S')}.xlsx",
                     mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -926,9 +928,11 @@ def _render_dispatch_workflow() -> None:
             with c_d2:
                 pathao_csv_bytes = pathao_df.to_csv(index=False).encode("utf-8-sig")
                 st.download_button(
-                    label="📥 Download Pathao Bulk Upload (.csv)",
+                    label="Download Pathao Bulk Upload (.csv)",
+                    icon=":material/download:",
                     data=pathao_csv_bytes,
                     file_name=f"pathao_bulk_upload_{bd_now().strftime('%Y%m%d_%H%M%S')}.csv",
                     mime="text/csv",
+                    type="secondary",
                     use_container_width=True,
                 )

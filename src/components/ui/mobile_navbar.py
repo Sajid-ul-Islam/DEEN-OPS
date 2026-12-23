@@ -11,16 +11,16 @@ from typing import Callable, Optional
 
 import streamlit as st
 
-# Mobile-optimized labels for primary navigation tabs
+# Mobile-optimized labels for primary navigation tabs (clean text, no emoji-as-icons)
 MOBILE_NAV_LABELS: dict[str, str] = {
-    "📈 Live Dashboard": "📈 Live",
-    "🛒 Orders & Fulfillment": "🛒 Orders",
-    "📋 Product Listing": "📋 Products",
-    "Product Listing": "📋 Products",
-    "🧩 Data Parser": "🧩 Parser",
-    "Data Parser": "🧩 Parser",
-    "📦 Inventory & Stock": "📦 Stock",
-    "📊 Analytics & Insights": "📊 Analytics",
+    "📈 Live Dashboard": "Live",
+    "🛒 Orders & Fulfillment": "Orders",
+    "📋 Product Listing": "Products",
+    "Product Listing": "Products",
+    "🧩 Data Parser": "Parser",
+    "Data Parser": "Parser",
+    "📦 Inventory & Stock": "Stock",
+    "📊 Analytics & Insights": "Analytics",
 }
 
 

@@ -18,10 +18,9 @@ def test_mobile_nav_labels_cover_all_primary_nav_items():
         assert item in MOBILE_NAV_LABELS, f"Missing mobile label for {item}"
         label = format_mobile_nav_item(item)
         assert len(label) > 0
-        # Mobile labels should be short and concise (under 20 characters)
+        # Mobile labels should be short, clean text (no emoji-as-icons)
         assert len(label) < 20
-        # First character should be an emoji
-        assert ord(label[0]) > 127 or label[0] in "📈🛒📦📊🤖"
+        assert label[0].isalnum()
 
 
 def test_format_mobile_nav_item_passthrough():

@@ -60,7 +60,7 @@ def render_app_banner():
             # If the duration is more than 28 hours, it's likely a holiday merge (normal shift is ~24h)
             if (end - start).total_seconds() > 100800:  # 28 hours
                 merge_date = (start + timedelta(hours=12)).strftime("%a, %d %b")
-                holiday_banner_html = f'<div role="status" aria-live="polite" style="position: absolute; top: 15px; left: 40px; z-index: 10; display: flex; align-items: center; gap: 8px; background: rgba(59,130,246,0.2); backdrop-filter: blur(10px); padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(59,130,246,0.4); animation: banner-pulse 2s infinite;"><span style="font-size: 0.9rem;" aria-hidden="true">🌙</span><span style="color: #93c5fd; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;">Holiday Merge Active</span><span style="color: white; font-size: 0.7rem; font-weight: 600;">(Incl. {merge_date})</span></div>'
+                holiday_banner_html = f'<div role="status" aria-live="polite" style="position: absolute; top: 15px; left: 40px; z-index: 10; display: flex; align-items: center; gap: 8px; background: rgba(59,130,246,0.2); padding: 6px 14px; border-radius: 20px; border: 1px solid rgba(59,130,246,0.4);"><span style="color: #93c5fd; font-size: 0.75rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase;">Holiday Merge Active</span><span style="color: white; font-size: 0.7rem; font-weight: 600;">(Incl. {merge_date})</span></div>'
 
     # ── DEEN-OPS Banner Brand Colors (global, theme-independent) ──────────
     # These are fixed identity colors for the banner — they do NOT change

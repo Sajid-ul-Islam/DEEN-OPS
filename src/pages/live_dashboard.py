@@ -217,11 +217,20 @@ def _refresh_core_metrics():
     c_df = st.session_state.get("live_cmp_standard")
 
     if m_df is None:
-        # Fallback: nothing stashed yet (e.g. very first render before the
-        # main pipeline ran) — recompute from session state via the shared helper.
+        # Fallback: render layout-preserving KPI skeleton while initial sync completes
         raw = _get_dashboard_source()
         if raw is None or raw.empty:
-            st.caption("⏳ Waiting for data...")
+            st.markdown(
+                """
+                <div class="kpi-skeleton-grid" role="status" aria-label="Loading operational metrics">
+                    <div class="kpi-skeleton-card"></div>
+                    <div class="kpi-skeleton-card"></div>
+                    <div class="kpi-skeleton-card"></div>
+                    <div class="kpi-skeleton-card"></div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
             return
         m_df = filter_live_dashboard_view(raw, selected_view)
         if m_df is None:
@@ -586,9 +595,21 @@ def render_live_tab():
             modified_at = ""
 
         if source_name == "LOCAL_SNAPSHOT_FALLBACK" or modified_at == "API_OFFLINE":
-            st.warning(
-                "⚠️ **WooCommerce REST API is currently offline or not responding.** Displaying the last saved sales snapshot. Live updates will resume once connection is restored."
-            )
+            col_warn, col_retry = st.columns([5, 1], vertical_alignment="center")
+            with col_warn:
+                st.warning(
+                    "WooCommerce REST API is currently offline or not responding. "
+                    "Displaying the last saved sales snapshot."
+                )
+            with col_retry:
+                if st.button(
+                    "Retry sync",
+                    icon=":material/refresh:",
+                    key="live_offline_retry_btn",
+                    use_container_width=True,
+                ):
+                    load_live_source(force_refresh=True)
+                    st.rerun()
 
         # ── Stale Data Warning ──────────────────────────────────────────────
         # The store's REST API has been observed serving cached/older order data

@@ -164,10 +164,12 @@ def _render_sidebar_user_context(is_auth_on: bool) -> None:
     if auth_user:
         name = auth_user.get("display_name") or auth_user.get("username", "Admin")
         role = "Administrator" if auth_user.get("is_admin") else "Staff"
-        with st.sidebar.expander(f"👤 {name} ({role})", expanded=False):
+        with st.sidebar.expander(
+            f"{name} ({role})", icon=":material/person:", expanded=False
+        ):
             if auth_user.get("email"):
-                st.caption(f"📧 {auth_user.get('email')}")
-            st.caption(f"🔑 Auth: {auth_user.get('auth_method', 'WordPress')}")
+                st.caption(f"Email: {auth_user.get('email')}")
+            st.caption(f"Auth: {auth_user.get('auth_method', 'WordPress')}")
             if st.button(
                 "Log out",
                 use_container_width=True,
@@ -234,7 +236,7 @@ def _render_sidebar_maintenance(is_auth_on: bool, config_issues: list[str]) -> N
 
         if is_react_kpi_available():
             st.session_state.use_react_kpi = st.toggle(
-                "⚡ React UI (Modern Toolbar)",
+                "Modern KPI Toolbar",
                 value=st.session_state.get("use_react_kpi", False),
                 help="Interactive React-powered KPI cards and view switcher",
             )
@@ -283,12 +285,17 @@ def _render_sidebar_maintenance(is_auth_on: bool, config_issues: list[str]) -> N
             sync_label = "Not synced yet"
         st.caption(sync_label)
 
-        if st.button("🔄 Refresh Now", use_container_width=True, type="primary"):
+        if st.button(
+            "Refresh Now",
+            icon=":material/refresh:",
+            use_container_width=True,
+            type="primary",
+        ):
             from src.services.woocommerce.client import load_live_source
 
             try:
                 load_live_source(force_refresh=True)
-                st.toast("⚡ Live data refreshed!")
+                st.toast("Live data refreshed.")
             except Exception as e:
                 st.error(f"Refresh failed: {e}")
             st.rerun()
@@ -313,14 +320,16 @@ def _render_sidebar_maintenance(is_auth_on: bool, config_issues: list[str]) -> N
             st.session_state.confirm_app_reset = True
 
         if st.session_state.get("confirm_app_reset"):
-            st.warning("⚠️ Reset All Workspace Data?")
+            st.warning(
+                "Clear cached session state and local settings? WooCommerce store data is not affected."
+            )
             c1, c2 = st.columns(2)
-            if c1.button("Yes", type="primary", use_container_width=True):
+            if c1.button("Reset workspace", type="primary", use_container_width=True):
                 if os.path.exists(STATE_FILE):
                     os.remove(STATE_FILE)
                 st.session_state.clear()
                 st.rerun()
-            if c2.button("No", use_container_width=True):
+            if c2.button("Cancel", use_container_width=True):
                 st.session_state.confirm_app_reset = False
                 st.rerun()
 

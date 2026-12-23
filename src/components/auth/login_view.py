@@ -122,7 +122,7 @@ def render_login_gate() -> None:
                     {logo_html}
                     <h1 class="login-title">DEEN-OPS Terminal</h1>
                     <div class="login-sub">AI-Assisted Operations &amp; Dispatch Workspace</div>
-                    <div class="login-badge"><span aria-hidden="true">🔐 </span>WordPress &amp; WooCommerce Admin</div>
+                    <div class="login-badge">WordPress &amp; WooCommerce Admin</div>
                 </div>
             </div>
             """,
@@ -148,7 +148,8 @@ def render_login_gate() -> None:
             ).strip()
 
             submitted = st.form_submit_button(
-                "🔓 Sign In to DEEN-OPS",
+                "Sign In to DEEN-OPS",
+                icon=":material/lock_open:",
                 type="primary",
                 use_container_width=True,
             )
@@ -177,9 +178,7 @@ def render_login_gate() -> None:
                     st.error(f"❌ Authentication failed: {msg}")
 
         # Helpful guidance expander
-        with st.expander(
-            "ℹ️ Login Instructions & Application Passwords", expanded=False
-        ):
+        with st.expander("Login Instructions & Application Passwords", expanded=False):
             st.markdown(
                 """
                 **Authentication Options:**
@@ -214,7 +213,8 @@ def render_login_gate() -> None:
         if is_unauthenticated_access_allowed():
             st.divider()
             if st.button(
-                "🔓 Continue as Guest (Development Bypass)",
+                "Continue as Guest (Development Bypass)",
+                icon=":material/developer_mode:",
                 use_container_width=True,
                 type="secondary",
             ):
